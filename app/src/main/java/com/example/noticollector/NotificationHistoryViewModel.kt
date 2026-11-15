@@ -1,0 +1,251 @@
+package com.example.noticollector
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.database.sqlite.SQLiteException
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.collection.LruCache
+import androidx.core.graphics.drawable.toBitmap
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.text.Collator
+import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private const val PAGE_SIZE = 50
+
+enum class NotificationDisplayMode { ALL, BY_APP }
+
+data class NotificationSettingsState(
+    val apps: List<NotificationCollectionRule>? = null,
+    val saveFailed: Boolean = false,
+)
+
+data class NotificationHistoryState(
+    val notifications: List<SavedNotification> = emptyList(),
+    val apps: List<NotificationApp> = emptyList(),
+    val displayMode: NotificationDisplayMode = NotificationDisplayMode.ALL,
+    val openApp: NotificationApp? = null,
+    val searchText: String = "",
+    val hasAccess: Boolean = false,
+    val isLoading: Boolean = true,
+    val hasMore: Boolean = false,
+) {
+    val isAppOverview: Boolean
+        get() = displayMode == NotificationDisplayMode.BY_APP && openApp == null
+
+    val isEmpty: Boolean
+        get() = if (isAppOverview) apps.isEmpty() else notifications.isEmpty()
+}
+
+sealed interface NotificationHistoryIntent {
+    data class AccessChecked(val granted: Boolean) : NotificationHistoryIntent
+    data class DisplayModeSelected(val mode: NotificationDisplayMode) : NotificationHistoryIntent
+    data class AppOpened(val app: NotificationApp) : NotificationHistoryIntent
+    data class SearchChanged(val text: String) : NotificationHistoryIntent
+    data class CollectionChanged(val app: NotificationApp, val enabled: Boolean) : NotificationHistoryIntent
+    data object AppClosed : NotificationHistoryIntent
+    data object SettingsOpened : NotificationHistoryIntent
+    data object SettingsClosed : NotificationHistoryIntent
+    data object LoadMore : NotificationHistoryIntent
+}
+
+private data class HistoryRequest(
+    val mode: NotificationDisplayMode = NotificationDisplayMode.ALL,
+    val selectedApp: NotificationApp? = null,
+    val searchText: String = "",
+    val limit: Int = PAGE_SIZE,
+) {
+    val openApp: NotificationApp?
+        get() = selectedApp.takeIf { mode == NotificationDisplayMode.BY_APP }
+
+    val isAppOverview: Boolean
+        get() = mode == NotificationDisplayMode.BY_APP && openApp == null
+
+    val query: HistoryQuery
+        get() = HistoryQuery(
+            isAppOverview = isAppOverview,
+            packageName = openApp?.packageName,
+            text = if (isAppOverview) "" else searchText.trim(),
+            limit = limit,
+        )
+}
+
+private data class HistoryQuery(
+    val isAppOverview: Boolean,
+    val packageName: String?,
+    val text: String,
+    val limit: Int,
+)
+
+private data class HistoryPage(
+    val query: HistoryQuery,
+    val rows: List<SavedNotification> = emptyList(),
+    val apps: List<NotificationApp> = emptyList(),
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@HiltViewModel
+class NotificationHistoryViewModel @Inject constructor(
+    private val history: NotificationHistory,
+    @ApplicationContext private val context: Context,
+) : ViewModel() {
+    private val request = MutableStateFlow(HistoryRequest())
+    private val access = MutableStateFlow(false)
+    private val settingsOpen = MutableStateFlow(false)
+    private val settingsSaveFailed = MutableStateFlow(false)
+    private val pages = request.map { it.query }
+        .distinctUntilChanged()
+        .flatMapLatest<HistoryQuery, HistoryPage?> { query ->
+            if (query.isAppOverview) {
+                history.observeAppsWithNotifications().map { apps -> HistoryPage(query, apps = apps) }
+            } else {
+                history.observeRecent(query.packageName, query.text, query.limit + 1)
+                    .map { rows -> HistoryPage(query, rows = rows) }
+            }
+        }
+        .onStart { emit(null) }
+
+    val state = combine(request, pages, access) { current, page, granted ->
+        val query = current.query
+        val matchingPage = page?.takeIf {
+            it.query.copy(limit = query.limit) == query
+        }
+        val rows = matchingPage?.rows.orEmpty()
+        val visible = rows.take(matchingPage?.query?.limit ?: query.limit)
+        val apps = matchingPage?.apps.orEmpty()
+        prefetchIcons(visible.map { it.packageName } + apps.map { it.packageName })
+        NotificationHistoryState(
+            notifications = visible,
+            apps = apps,
+            displayMode = current.mode,
+            openApp = current.openApp,
+            searchText = if (current.isAppOverview) "" else current.searchText,
+            hasAccess = granted,
+            isLoading = matchingPage == null,
+            hasMore = !query.isAppOverview && matchingPage?.query == query && rows.size > query.limit,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NotificationHistoryState())
+
+    val settings = settingsOpen.flatMapLatest { open ->
+        if (open) {
+            combine(history.observeCollectionRules(), launcherApps(), settingsSaveFailed) {
+                    savedRules, installedApps, saveFailed ->
+                prefetchIcons(installedApps.map { it.packageName })
+                val rules = savedRules.associateBy { it.packageName }.toMutableMap()
+                installedApps.forEach { app ->
+                    rules[app.packageName] = rules[app.packageName]?.copy(appName = app.name)
+                        ?: NotificationCollectionRule(app.packageName, app.name)
+                }
+                val collator = Collator.getInstance()
+                val sorted = rules.values.sortedWith { first, second ->
+                    val byName = collator.compare(first.appName, second.appName)
+                    if (byName != 0) byName else first.packageName.compareTo(second.packageName)
+                }
+                NotificationSettingsState(sorted, saveFailed)
+            }.onStart { emit(NotificationSettingsState()) }
+        } else {
+            flowOf(null)
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    private fun launcherApps() = flow {
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val packageManager = context.packageManager
+        val apps = packageManager.queryIntentActivities(launcher, 0)
+            .map { it.activityInfo.applicationInfo }
+            .distinctBy { it.packageName }
+            .map { NotificationApp(it.packageName, packageManager.getApplicationLabel(it).toString()) }
+        emit(apps)
+    }.flowOn(Dispatchers.IO)
+
+    fun observePicture(notificationId: Long): Flow<Bitmap?> =
+        history.observePicture(notificationId)
+            .distinctUntilChanged { previous, current -> previous.contentEquals(current) }
+            .map { bytes -> bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
+            .flowOn(Dispatchers.Default)
+
+    private val iconCache = LruCache<String, Bitmap>(256)
+
+    fun getCachedAppIcon(packageName: String): Bitmap? = iconCache[packageName]
+
+    suspend fun loadAppIcon(packageName: String): Bitmap? = withContext(Dispatchers.IO) {
+        iconCache[packageName]?.let { return@withContext it }
+        try {
+            val bitmap = context.packageManager.getApplicationIcon(packageName).toBitmap(width = 128, height = 128)
+            iconCache.put(packageName, bitmap)
+            bitmap
+        } catch (_: PackageManager.NameNotFoundException) {
+            null
+        }
+    }
+
+    private fun prefetchIcons(packageNames: List<String>) {
+        val toLoad = packageNames.distinct().filter { iconCache[it] == null }
+        if (toLoad.isNotEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val pm = context.packageManager
+                for (pkg in toLoad) {
+                    if (iconCache[pkg] == null) {
+                        try {
+                            val bitmap = pm.getApplicationIcon(pkg).toBitmap(width = 128, height = 128)
+                            iconCache.put(pkg, bitmap)
+                        } catch (_: PackageManager.NameNotFoundException) {}
+                    }
+                }
+            }
+        }
+    }
+
+    fun dispatch(intent: NotificationHistoryIntent) {
+        when (intent) {
+            is NotificationHistoryIntent.AccessChecked -> access.value = intent.granted
+            is NotificationHistoryIntent.DisplayModeSelected -> request.update {
+                if (it.mode == intent.mode) it else it.copy(mode = intent.mode, selectedApp = null, searchText = "", limit = PAGE_SIZE)
+            }
+            is NotificationHistoryIntent.AppOpened -> request.update {
+                it.copy(selectedApp = intent.app, searchText = "", limit = PAGE_SIZE)
+            }
+            is NotificationHistoryIntent.SearchChanged -> request.update {
+                it.copy(searchText = intent.text, limit = PAGE_SIZE)
+            }
+            NotificationHistoryIntent.AppClosed -> request.update {
+                it.copy(selectedApp = null, searchText = "", limit = PAGE_SIZE)
+            }
+            NotificationHistoryIntent.SettingsOpened -> {
+                settingsSaveFailed.value = false
+                settingsOpen.value = true
+            }
+            NotificationHistoryIntent.SettingsClosed -> settingsOpen.value = false
+            is NotificationHistoryIntent.CollectionChanged -> viewModelScope.launch {
+                try {
+                    history.setCollectionEnabled(intent.app, intent.enabled)
+                    settingsSaveFailed.value = false
+                } catch (_: SQLiteException) {
+                    settingsSaveFailed.value = true
+                }
+            }
+            NotificationHistoryIntent.LoadMore -> request.update { it.copy(limit = it.limit + PAGE_SIZE) }
+        }
+    }
+}
