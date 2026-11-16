@@ -32,7 +32,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -53,10 +55,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -167,8 +171,20 @@ private fun NotificationScreen(
     val showScrollToTop by remember(listState) {
         derivedStateOf { listState.canScrollBackward }
     }
+    var confirmDeleteAll by remember { mutableStateOf(false) }
+    var confirmDeleteApp by remember { mutableStateOf<NotificationApp?>(null) }
     Box(modifier.fillMaxSize().imePadding()) {
-        NotificationList(state, openSettings, onIntent, observePicture, loadAppIcon, getCachedAppIcon, listState)
+        NotificationList(
+            state = state,
+            openSettings = openSettings,
+            onIntent = onIntent,
+            onDeleteAllClick = { confirmDeleteAll = true },
+            onDeleteAppClick = { confirmDeleteApp = it },
+            observePicture = observePicture,
+            loadAppIcon = loadAppIcon,
+            getCachedAppIcon = getCachedAppIcon,
+            listState = listState,
+        )
         if (showScrollToTop) {
             SmallFloatingActionButton(
                 onClick = { scope.launch { listState.animateScrollToItem(0) } },
@@ -181,12 +197,62 @@ private fun NotificationScreen(
             }
         }
     }
+    if (confirmDeleteAll) {
+        DeleteConfirmDialog(
+            title = stringResource(R.string.delete_all_confirm_title),
+            message = stringResource(R.string.delete_all_confirm_message),
+            onConfirm = {
+                confirmDeleteAll = false
+                onIntent(NotificationHistoryIntent.DeleteAllConfirmed)
+            },
+            onDismiss = { confirmDeleteAll = false },
+        )
+    }
+    confirmDeleteApp?.let { app ->
+        DeleteConfirmDialog(
+            title = stringResource(R.string.delete_app_confirm_title),
+            message = stringResource(R.string.delete_app_confirm_message, app.name),
+            onConfirm = {
+                confirmDeleteApp = null
+                onIntent(NotificationHistoryIntent.DeleteAppConfirmed(app.packageName))
+            },
+            onDismiss = { confirmDeleteApp = null },
+        )
+    }
+}
+
+@Composable
+private fun DeleteConfirmDialog(
+    title: String,
+    message: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(message) },
+        confirmButton = {
+            TextButton(
+                onClick = onConfirm,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+            ) {
+                Text(stringResource(R.string.delete_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.delete_cancel))
+            }
+        }
+    )
 }
 
 @Composable
 private fun NotificationFilters(
     state: NotificationHistoryState,
     onIntent: (NotificationHistoryIntent) -> Unit,
+    onDeleteAppClick: (NotificationApp) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
         OutlinedTextField(
@@ -244,8 +310,14 @@ private fun NotificationFilters(
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.semantics { heading() }
+                    modifier = Modifier.weight(1f).semantics { heading() }
                 )
+                TextButton(
+                    onClick = { onDeleteAppClick(app) },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text(stringResource(R.string.delete_app_notifications))
+                }
             }
         }
     }
@@ -256,6 +328,8 @@ private fun NotificationList(
     state: NotificationHistoryState,
     openSettings: () -> Unit,
     onIntent: (NotificationHistoryIntent) -> Unit,
+    onDeleteAllClick: () -> Unit,
+    onDeleteAppClick: (NotificationApp) -> Unit,
     observePicture: (Long) -> Flow<Bitmap?>,
     loadAppIcon: suspend (String) -> Bitmap?,
     getCachedAppIcon: (String) -> Bitmap?,
@@ -283,15 +357,27 @@ private fun NotificationList(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item(key = "history_title") {
-            Text(
-                text = stringResource(R.string.history_title),
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(top = 20.dp).semantics { heading() }
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = stringResource(R.string.history_title),
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.semantics { heading() }
+                )
+                TextButton(
+                    onClick = onDeleteAllClick,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text(stringResource(R.string.delete_all))
+                }
+            }
         }
         stickyHeader(key = "history_filters") {
-            NotificationFilters(state, onIntent)
+            NotificationFilters(state, onIntent, onDeleteAppClick)
         }
         if (!state.hasAccess) {
             item {

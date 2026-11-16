@@ -68,6 +68,8 @@ sealed interface NotificationHistoryIntent {
     data object SettingsOpened : NotificationHistoryIntent
     data object SettingsClosed : NotificationHistoryIntent
     data object LoadMore : NotificationHistoryIntent
+    data object DeleteAllConfirmed : NotificationHistoryIntent
+    data class DeleteAppConfirmed(val packageName: String) : NotificationHistoryIntent
 }
 
 private data class HistoryRequest(
@@ -246,6 +248,16 @@ class NotificationHistoryViewModel @Inject constructor(
                 }
             }
             NotificationHistoryIntent.LoadMore -> request.update { it.copy(limit = it.limit + PAGE_SIZE) }
+            NotificationHistoryIntent.DeleteAllConfirmed -> viewModelScope.launch {
+                try {
+                    history.deleteAllNotifications()
+                } catch (_: SQLiteException) {}
+            }
+            is NotificationHistoryIntent.DeleteAppConfirmed -> viewModelScope.launch {
+                try {
+                    history.deleteNotificationsByPackage(intent.packageName)
+                } catch (_: SQLiteException) {}
+            }
         }
     }
 }

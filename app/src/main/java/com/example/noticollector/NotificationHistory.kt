@@ -194,4 +194,10 @@ abstract class NotificationHistory {
         """
     )
     abstract fun observeAppsWithNotifications(): Flow<List<NotificationApp>>
+
+    @Query("DELETE FROM notifications")
+    abstract suspend fun deleteAllNotifications()
+
+    @Query("DELETE FROM notifications WHERE package_name = :packageName")
+    abstract suspend fun deleteNotificationsByPackage(packageName: String)
 }
