@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Noti Collector</string>
+    <string name="app_name">노티 수집</string>
     <string name="history_title">알림 기록</string>
     <string name="scroll_to_top">맨 위로 이동</string>
     <string name="notification_picture">알림 첨부 이미지</string>
@@ -15,7 +15,7 @@
     <string name="collection_settings_save_failed">설정을 저장하지 못했어요. 다시 시도해 주세요.</string>
     <string name="back_to_apps">앱 목록</string>
     <string name="empty_search">검색어와 일치하는 알림이 없어요.</string>
-    <string name="access_description">시스템 설정에서 Noti Collector의 알림 접근을 허용하면 받은 알림을 이 휴대폰에 저장합니다.</string>
+    <string name="access_description">시스템 설정에서 노티 수집의 알림 접근을 허용하면 받은 알림을 이 휴대폰에 저장합니다.</string>
     <string name="open_access_settings">알림 접근 설정 열기</string>
     <string name="settings_unavailable">알림 접근 설정을 열 수 없습니다.</string>
     <string name="empty_history">아직 저장된 알림이 없어요.</string>
