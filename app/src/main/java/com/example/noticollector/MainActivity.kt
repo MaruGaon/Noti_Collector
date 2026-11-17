@@ -47,9 +47,12 @@ import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -426,7 +429,14 @@ private fun NotificationList(
             }
             else -> {
                 items(state.notifications, key = { it.id }) { notification ->
-                    NotificationCard(notification, observePicture, loadAppIcon, getCachedAppIcon)
+                    SwipeToDismissNotificationCard(
+                        notification = notification,
+                        observePicture = observePicture,
+                        loadAppIcon = loadAppIcon,
+                        getCachedAppIcon = getCachedAppIcon,
+                        onDelete = { onIntent(NotificationHistoryIntent.NotificationDeleted(notification.id)) },
+                        modifier = Modifier.animateItem(),
+                    )
                 }
             }
         }
@@ -480,6 +490,52 @@ internal fun NotificationAppIcon(
         }
     } else {
         Box(modifier = Modifier.size(size))
+    }
+}
+
+@Composable
+private fun SwipeToDismissNotificationCard(
+    notification: SavedNotification,
+    observePicture: (Long) -> Flow<Bitmap?>,
+    loadAppIcon: suspend (String) -> Bitmap?,
+    getCachedAppIcon: (String) -> Bitmap?,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val dismissState = rememberSwipeToDismissBoxState()
+    LaunchedEffect(dismissState.currentValue) {
+        if (dismissState.currentValue == SwipeToDismissBoxValue.StartToEnd) {
+            onDelete()
+        }
+    }
+    SwipeToDismissBox(
+        state = dismissState,
+        modifier = modifier,
+        enableDismissFromStartToEnd = true,
+        enableDismissFromEndToStart = false,
+        backgroundContent = {
+            val isSwiping = dismissState.targetValue == SwipeToDismissBoxValue.StartToEnd ||
+                dismissState.currentValue == SwipeToDismissBoxValue.StartToEnd ||
+                dismissState.dismissDirection == SwipeToDismissBoxValue.StartToEnd
+            if (isSwiping) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.errorContainer, RoundedCornerShape(24.dp))
+                        .padding(horizontal = 24.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Text(
+                        text = stringResource(R.string.delete_confirm),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+    ) {
+        NotificationCard(notification, observePicture, loadAppIcon, getCachedAppIcon)
     }
 }
 

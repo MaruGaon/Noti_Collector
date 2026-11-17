@@ -198,6 +198,9 @@ abstract class NotificationHistory {
     @Query("DELETE FROM notifications")
     abstract suspend fun deleteAllNotifications()
 
+    @Query("DELETE FROM notifications WHERE id = :id")
+    abstract suspend fun deleteNotification(id: Long)
+
     @Query("DELETE FROM notifications WHERE package_name = :packageName")
     abstract suspend fun deleteNotificationsByPackage(packageName: String)
 }
