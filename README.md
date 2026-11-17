@@ -43,17 +43,32 @@
 ## 프로젝트 구조
 
 ```text
-app/src/main/java/com/example/noticollector/
-├── MainActivity.kt                  # 메인 UI (알림 목록, 검색, 스와이프 삭제, 다이얼로그)
-├── NotiCollectorApplication.kt      # Hilt Application 진입점
-├── NotificationCollectorService.kt  # NotificationListenerService 기반 알림 수집 서비스
-├── NotificationDatabase.kt          # Room DB 설정 및 스키마 마이그레이션
-├── NotificationHistory.kt           # Room Entity 및 DAO (알림, 앱 설정, 이미지)
-├── NotificationHistoryViewModel.kt  # 상태 관리 및 비즈니스 로직
-├── NotificationPictures.kt          # 알림 이미지 추출 및 WebP 압축 유틸리티
-├── NotificationSettingsScreen.kt    # 앱별 수집 ON/OFF 설정 화면
-└── ui/theme/                        # Material 3 테마, 색상, 타이포그래피
+├── app/src/main/java/com/example/noticollector/
+│   ├── MainActivity.kt                  # 메인 UI (알림 목록, 검색, 스와이프 삭제, 다이얼로그)
+│   ├── NotiCollectorApplication.kt      # Hilt Application 진입점
+│   ├── NotificationCollectorService.kt  # NotificationListenerService 기반 알림 수집 서비스
+│   ├── NotificationDatabase.kt          # Room DB 설정 및 스키마 마이그레이션
+│   ├── NotificationHistory.kt           # Room Entity 및 DAO (알림, 앱 설정, 이미지)
+│   ├── NotificationHistoryViewModel.kt  # 상태 관리 및 비즈니스 로직
+│   ├── NotificationPictures.kt          # 알림 이미지 추출 및 WebP 압축 유틸리티
+│   ├── NotificationSettingsScreen.kt    # 앱별 수집 ON/OFF 설정 화면
+│   └── ui/theme/                        # Material 3 테마, 색상, 타이포그래피
+└── docs/
+    ├── app_flow_diagram.svg             # 앱 진행 및 데이터 흐름 다이어그램
+    └── db_schema.jpg                    # Room DB (v6) ERD 스키마 이미지
 ```
+
+---
+
+## 앱 진행 및 데이터 흐름도
+
+![앱 진행 및 데이터 흐름도](docs/app_flow_diagram.svg)
+
+---
+
+## 데이터베이스 구조 (Room v6)
+
+![데이터베이스 구조](docs/db_schema.jpg)
 
 ---
 
