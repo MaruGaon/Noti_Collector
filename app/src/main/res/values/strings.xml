@@ -3,6 +3,7 @@
     <string name="history_title">알림 기록</string>
     <string name="scroll_to_top">맨 위로 이동</string>
     <string name="notification_picture">알림 첨부 이미지</string>
+    <string name="notification_large_icon">알림 우측 이미지</string>
     <string name="view_by_app">앱별</string>
     <string name="view_all">모두</string>
     <string name="search_notifications">알림 검색</string>
@@ -18,6 +19,7 @@
     <string name="access_description">시스템 설정에서 노티 수집의 알림 접근을 허용하면 받은 알림을 이 휴대폰에 저장합니다.</string>
     <string name="open_access_settings">알림 접근 설정 열기</string>
     <string name="settings_unavailable">알림 접근 설정을 열 수 없습니다.</string>
+    <string name="cannot_open_notification_app">해당 앱을 열 수 없습니다.</string>
     <string name="empty_history">아직 저장된 알림이 없어요.</string>
     <string name="delete_all">전체 삭제</string>
     <string name="delete_app_notifications">삭제</string>

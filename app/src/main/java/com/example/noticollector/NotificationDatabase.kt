@@ -16,7 +16,7 @@ import javax.inject.Singleton
 
 @Database(
     entities = [SavedNotification::class, NotificationCollectionRule::class, SavedNotificationPicture::class],
-    version = 6,
+    version = 9,
     exportSchema = false,
 )
 abstract class NotificationDatabase : RoomDatabase() {
@@ -39,12 +39,103 @@ object NotificationDatabaseModule {
             AddCollectionRules,
             AddPictures,
             IndexNotificationsByApp,
+            AddLargeIcons,
+            AddRawExtras,
+            DropRawExtras,
         )
             .build()
 
     @Provides
     fun provideHistory(database: NotificationDatabase): NotificationHistory =
         database.notificationHistory()
+}
+
+private object DropRawExtras : Migration(8, 9) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE notification_pictures_backup (
+                notification_id INTEGER NOT NULL PRIMARY KEY,
+                picture BLOB,
+                large_icon BLOB
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            INSERT INTO notification_pictures_backup (notification_id, picture, large_icon)
+            SELECT notification_id, picture, large_icon FROM notification_pictures
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE notifications_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                notification_key TEXT NOT NULL,
+                package_name TEXT NOT NULL,
+                app_name TEXT NOT NULL,
+                title TEXT NOT NULL,
+                body TEXT NOT NULL,
+                posted_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            INSERT INTO notifications_new (id, notification_key, package_name, app_name, title, body, posted_at)
+            SELECT id, notification_key, package_name, app_name, title, body, posted_at
+            FROM notifications
+            """.trimIndent()
+        )
+        db.execSQL("DROP TABLE notifications")
+        db.execSQL("ALTER TABLE notifications_new RENAME TO notifications")
+        db.execSQL(
+            "CREATE UNIQUE INDEX notifications_unique " +
+                "ON notifications(notification_key, posted_at, title, body)"
+        )
+        db.execSQL("CREATE INDEX notifications_by_time ON notifications(posted_at DESC, id DESC)")
+        db.execSQL(
+            "CREATE INDEX notifications_by_app_and_time " +
+                "ON notifications(package_name ASC, posted_at DESC, id DESC)"
+        )
+        db.execSQL(
+            """
+            INSERT OR IGNORE INTO notification_pictures (notification_id, picture, large_icon)
+            SELECT notification_id, picture, large_icon FROM notification_pictures_backup
+            """.trimIndent()
+        )
+        db.execSQL("DROP TABLE notification_pictures_backup")
+    }
+}
+
+private object AddRawExtras : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE notifications ADD COLUMN raw_extras TEXT NOT NULL DEFAULT ''")
+    }
+}
+
+private object AddLargeIcons : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE notification_pictures_new (
+                notification_id INTEGER NOT NULL PRIMARY KEY,
+                picture BLOB,
+                large_icon BLOB,
+                FOREIGN KEY (notification_id) REFERENCES notifications (id) ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            INSERT INTO notification_pictures_new (notification_id, picture, large_icon)
+            SELECT notification_id, picture, NULL
+            FROM notification_pictures
+            """.trimIndent()
+        )
+        db.execSQL("DROP TABLE notification_pictures")
+        db.execSQL("ALTER TABLE notification_pictures_new RENAME TO notification_pictures")
+    }
 }
 
 private object IndexNotificationsByApp : Migration(5, 6) {

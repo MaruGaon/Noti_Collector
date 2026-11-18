@@ -66,7 +66,8 @@ data class NotificationCollectionRule(
 )
 data class SavedNotificationPicture(
     @PrimaryKey @ColumnInfo(name = "notification_id") val notificationId: Long,
-    val picture: ByteArray,
+    val picture: ByteArray? = null,
+    @ColumnInfo(name = "large_icon") val largeIcon: ByteArray? = null,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -76,13 +77,15 @@ data class SavedNotificationPicture(
 
         if (notificationId != other.notificationId) return false
         if (!picture.contentEquals(other.picture)) return false
+        if (!largeIcon.contentEquals(other.largeIcon)) return false
 
         return true
     }
 
     override fun hashCode(): Int {
         var result = notificationId.hashCode()
-        result = 31 * result + picture.contentHashCode()
+        result = 31 * result + (picture?.contentHashCode() ?: 0)
+        result = 31 * result + (largeIcon?.contentHashCode() ?: 0)
         return result
     }
 }
@@ -108,18 +111,22 @@ abstract class NotificationHistory {
 
     @Query(
         """
-        INSERT OR IGNORE INTO notification_pictures (notification_id, picture)
-        SELECT n.id, :picture
+        INSERT OR IGNORE INTO notification_pictures (notification_id, picture, large_icon)
+        SELECT n.id, :picture, :largeIcon
         FROM notifications AS n
         JOIN notification_apps AS app ON app.package_name = n.package_name
         WHERE n.id = :notificationId AND app.enabled = 1
           AND (app.enabled_since IS NULL OR n.posted_at >= app.enabled_since)
         """
     )
-    abstract suspend fun savePicture(notificationId: Long, picture: ByteArray)
+    abstract suspend fun savePicture(
+        notificationId: Long,
+        picture: ByteArray?,
+        largeIcon: ByteArray? = null,
+    )
 
-    @Query("SELECT picture FROM notification_pictures WHERE notification_id = :notificationId")
-    abstract fun observePicture(notificationId: Long): Flow<ByteArray?>
+    @Query("SELECT * FROM notification_pictures WHERE notification_id = :notificationId")
+    abstract fun observePicture(notificationId: Long): Flow<SavedNotificationPicture?>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     protected abstract suspend fun registerApp(rule: NotificationCollectionRule)
@@ -151,6 +158,7 @@ abstract class NotificationHistory {
         app: NotificationApp,
         postedAt: Long,
         picture: ByteArray? = null,
+        largeIcon: ByteArray? = null,
         notification: () -> SavedNotification,
     ): Long? {
         registerApp(NotificationCollectionRule(app.packageName, app.name))
@@ -158,13 +166,13 @@ abstract class NotificationHistory {
         // An active notification may be delivered again when the listener reconnects.
         if (!rule.enabled || postedAt < (rule.enabledSince ?: Long.MIN_VALUE)) return null
         val record = notification()
-        if (picture == null && record.title.isBlank() && record.body.isBlank()) return null
+        if (picture == null && largeIcon == null && record.title.isBlank() && record.body.isBlank()) return null
 
         val id = save(record)
         val notificationId = if (id != -1L) id else findWithoutPicture(
             record.notificationKey, record.postedAt, record.title, record.body
         ) ?: return null
-        if (picture != null) savePicture(notificationId, picture)
+        if (picture != null || largeIcon != null) savePicture(notificationId, picture, largeIcon)
         return notificationId
     }
 

@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 @AndroidEntryPoint
 class NotificationCollectorService : NotificationListenerService() {
     @Inject lateinit var history: NotificationHistory
+    @Inject lateinit var launchStore: NotificationLaunchStore
 
     override fun onListenerConnected() {
         try {
@@ -67,13 +68,24 @@ class NotificationCollectorService : NotificationListenerService() {
                         if (record.title.isBlank() && record.body.isBlank()) imageOnlyCandidate = record
                     }
                 }
-                if (notificationId == null && imageOnlyCandidate == null) return@launch
-                val picture = readNotificationPicture(context, sbn.notification) ?: return@launch
                 if (notificationId != null) {
-                    history.savePicture(notificationId, picture)
+                    launchStore.put(notificationId, sbn.notification.contentIntent)
+                }
+                if (notificationId == null && imageOnlyCandidate == null) return@launch
+                val images = readNotificationImages(context, sbn.notification) ?: return@launch
+                if (notificationId != null) {
+                    history.savePicture(notificationId, images.picture, images.largeIcon)
                 } else {
                     val record = imageOnlyCandidate ?: return@launch
-                    history.capture(app, sbn.postTime, picture = picture) { record }
+                    val savedId = history.capture(
+                        app = app,
+                        postedAt = sbn.postTime,
+                        picture = images.picture,
+                        largeIcon = images.largeIcon,
+                    ) { record }
+                    if (savedId != null) {
+                        launchStore.put(savedId, sbn.notification.contentIntent)
+                    }
                 }
             } catch (error: SQLiteException) {
                 Log.e("NotificationCollector", "Unable to save notification", error)

@@ -1,8 +1,11 @@
 package com.example.noticollector
 
+import android.app.ActivityOptions
+import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
@@ -67,6 +70,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -85,12 +89,14 @@ import com.example.noticollector.ui.theme.NotiCollectorTheme
 import dagger.hilt.android.AndroidEntryPoint
 import java.text.DateFormat
 import java.util.Date
+import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+    @Inject lateinit var launchStore: NotificationLaunchStore
     private val viewModel: NotificationHistoryViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -109,6 +115,7 @@ class MainActivity : ComponentActivity() {
                                 state = state,
                                 onIntent = viewModel::dispatch,
                                 openSettings = ::openNotificationSettings,
+                                openNotification = ::openNotification,
                                 observePicture = viewModel::observePicture,
                                 loadAppIcon = viewModel::loadAppIcon,
                                 getCachedAppIcon = viewModel::getCachedAppIcon,
@@ -145,6 +152,36 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, R.string.settings_unavailable, Toast.LENGTH_LONG).show()
         }
     }
+
+    private fun openNotification(notification: SavedNotification) {
+        val pendingIntent = launchStore.get(notification.id)
+        if (pendingIntent != null) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    val options = ActivityOptions.makeBasic()
+                        .setPendingIntentBackgroundActivityStartMode(
+                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                        )
+                    pendingIntent.send(this, 0, null, null, null, null, options.toBundle())
+                } else {
+                    pendingIntent.send()
+                }
+                return
+            } catch (_: PendingIntent.CanceledException) {
+                launchStore.remove(notification.id)
+            } catch (_: SecurityException) {
+                launchStore.remove(notification.id)
+            }
+        }
+        val launchIntent = packageManager.getLaunchIntentForPackage(notification.packageName)
+        if (launchIntent != null) {
+            try {
+                startActivity(launchIntent)
+                return
+            } catch (_: ActivityNotFoundException) {}
+        }
+        Toast.makeText(this, R.string.cannot_open_notification_app, Toast.LENGTH_SHORT).show()
+    }
 }
 
 @Composable
@@ -152,7 +189,8 @@ private fun NotificationScreen(
     state: NotificationHistoryState,
     onIntent: (NotificationHistoryIntent) -> Unit,
     openSettings: () -> Unit,
-    observePicture: (Long) -> Flow<Bitmap?>,
+    openNotification: (SavedNotification) -> Unit,
+    observePicture: (Long) -> Flow<NotificationImagesUi>,
     loadAppIcon: suspend (String) -> Bitmap?,
     getCachedAppIcon: (String) -> Bitmap?,
     modifier: Modifier = Modifier,
@@ -183,6 +221,7 @@ private fun NotificationScreen(
             onIntent = onIntent,
             onDeleteAllClick = { confirmDeleteAll = true },
             onDeleteAppClick = { confirmDeleteApp = it },
+            onNotificationClick = openNotification,
             observePicture = observePicture,
             loadAppIcon = loadAppIcon,
             getCachedAppIcon = getCachedAppIcon,
@@ -333,7 +372,8 @@ private fun NotificationList(
     onIntent: (NotificationHistoryIntent) -> Unit,
     onDeleteAllClick: () -> Unit,
     onDeleteAppClick: (NotificationApp) -> Unit,
-    observePicture: (Long) -> Flow<Bitmap?>,
+    onNotificationClick: (SavedNotification) -> Unit,
+    observePicture: (Long) -> Flow<NotificationImagesUi>,
     loadAppIcon: suspend (String) -> Bitmap?,
     getCachedAppIcon: (String) -> Bitmap?,
     listState: LazyListState,
@@ -434,6 +474,7 @@ private fun NotificationList(
                         observePicture = observePicture,
                         loadAppIcon = loadAppIcon,
                         getCachedAppIcon = getCachedAppIcon,
+                        onClick = { onNotificationClick(notification) },
                         onDelete = { onIntent(NotificationHistoryIntent.NotificationDeleted(notification.id)) },
                         modifier = Modifier.animateItem(),
                     )
@@ -496,9 +537,10 @@ internal fun NotificationAppIcon(
 @Composable
 private fun SwipeToDismissNotificationCard(
     notification: SavedNotification,
-    observePicture: (Long) -> Flow<Bitmap?>,
+    observePicture: (Long) -> Flow<NotificationImagesUi>,
     loadAppIcon: suspend (String) -> Bitmap?,
     getCachedAppIcon: (String) -> Bitmap?,
+    onClick: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -535,24 +577,26 @@ private fun SwipeToDismissNotificationCard(
             }
         }
     ) {
-        NotificationCard(notification, observePicture, loadAppIcon, getCachedAppIcon)
+        NotificationCard(notification, observePicture, loadAppIcon, getCachedAppIcon, onClick)
     }
 }
 
 @Composable
 private fun NotificationCard(
     notification: SavedNotification,
-    observePicture: (Long) -> Flow<Bitmap?>,
+    observePicture: (Long) -> Flow<NotificationImagesUi>,
     loadAppIcon: suspend (String) -> Bitmap?,
     getCachedAppIcon: (String) -> Bitmap?,
+    onClick: () -> Unit,
 ) {
     val pictureFlow = remember(notification.id, observePicture) { observePicture(notification.id) }
-    val picture by pictureFlow.collectAsStateWithLifecycle(initialValue = null)
+    val images by pictureFlow.collectAsStateWithLifecycle(initialValue = NotificationImagesUi())
     val timestamp = remember(notification.postedAt) {
         DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
             .format(Date(notification.postedAt))
     }
     Card(
+        onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(
@@ -587,17 +631,40 @@ private fun NotificationCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            if (notification.title.isNotBlank()) {
-                Text(
-                    notification.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
+            if (notification.title.isNotBlank() || notification.body.isNotBlank() || images.largeIcon != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (notification.title.isNotBlank()) {
+                            Text(
+                                notification.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        if (notification.body.isNotBlank()) {
+                            Text(notification.body, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    images.largeIcon?.let { iconBitmap ->
+                        Image(
+                            bitmap = remember(iconBitmap) { iconBitmap.asImageBitmap() },
+                            contentDescription = stringResource(R.string.notification_large_icon),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(12.dp)),
+                            contentScale = ContentScale.Crop
+                        )
+                    }
+                }
             }
-            if (notification.body.isNotBlank()) {
-                Text(notification.body, style = MaterialTheme.typography.bodyMedium)
-            }
-            picture?.let { bitmap ->
+            images.picture?.let { bitmap ->
                 Image(
                     bitmap = remember(bitmap) { bitmap.asImageBitmap() },
                     contentDescription = stringResource(R.string.notification_picture),

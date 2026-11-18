@@ -41,6 +41,11 @@ data class NotificationSettingsState(
     val saveFailed: Boolean = false,
 )
 
+data class NotificationImagesUi(
+    val picture: Bitmap? = null,
+    val largeIcon: Bitmap? = null,
+)
+
 data class NotificationHistoryState(
     val notifications: List<SavedNotification> = emptyList(),
     val apps: List<NotificationApp> = emptyList(),
@@ -111,6 +116,7 @@ private data class HistoryPage(
 @HiltViewModel
 class NotificationHistoryViewModel @Inject constructor(
     private val history: NotificationHistory,
+    private val launchStore: NotificationLaunchStore,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
     private val request = MutableStateFlow(HistoryRequest())
@@ -182,10 +188,15 @@ class NotificationHistoryViewModel @Inject constructor(
         emit(apps)
     }.flowOn(Dispatchers.IO)
 
-    fun observePicture(notificationId: Long): Flow<Bitmap?> =
+    fun observePicture(notificationId: Long): Flow<NotificationImagesUi> =
         history.observePicture(notificationId)
-            .distinctUntilChanged { previous, current -> previous.contentEquals(current) }
-            .map { bytes -> bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
+            .distinctUntilChanged()
+            .map { saved ->
+                NotificationImagesUi(
+                    picture = saved?.picture?.let { BitmapFactory.decodeByteArray(it, 0, it.size) },
+                    largeIcon = saved?.largeIcon?.let { BitmapFactory.decodeByteArray(it, 0, it.size) },
+                )
+            }
             .flowOn(Dispatchers.Default)
 
     private val iconCache = LruCache<String, Bitmap>(256)
@@ -252,11 +263,13 @@ class NotificationHistoryViewModel @Inject constructor(
             NotificationHistoryIntent.DeleteAllConfirmed -> viewModelScope.launch {
                 try {
                     history.deleteAllNotifications()
+                    launchStore.clear()
                 } catch (_: SQLiteException) {}
             }
             is NotificationHistoryIntent.NotificationDeleted -> viewModelScope.launch {
                 try {
                     history.deleteNotification(intent.id)
+                    launchStore.remove(intent.id)
                 } catch (_: SQLiteException) {}
             }
             is NotificationHistoryIntent.DeleteAppConfirmed -> viewModelScope.launch {
