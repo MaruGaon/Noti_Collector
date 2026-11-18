@@ -294,6 +294,7 @@ private fun DeleteConfirmDialog(
 private fun NotificationFilters(
     state: NotificationHistoryState,
     onIntent: (NotificationHistoryIntent) -> Unit,
+    onDeleteAllClick: () -> Unit,
     onDeleteAppClick: (NotificationApp) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
@@ -337,6 +338,20 @@ private fun NotificationFilters(
                 },
                 text = { Text(stringResource(R.string.view_by_app)) }
             )
+        }
+        if (state.displayMode == NotificationDisplayMode.ALL) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    onClick = onDeleteAllClick,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text(stringResource(R.string.delete_all))
+                }
+            }
         }
         state.openApp?.let { app ->
             Row(
@@ -399,28 +414,8 @@ private fun NotificationList(
         ),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item(key = "history_title") {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 20.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = stringResource(R.string.history_title),
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.semantics { heading() }
-                )
-                TextButton(
-                    onClick = onDeleteAllClick,
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text(stringResource(R.string.delete_all))
-                }
-            }
-        }
         stickyHeader(key = "history_filters") {
-            NotificationFilters(state, onIntent, onDeleteAppClick)
+            NotificationFilters(state, onIntent, onDeleteAllClick, onDeleteAppClick)
         }
         if (!state.hasAccess) {
             item {
