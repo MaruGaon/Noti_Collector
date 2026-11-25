@@ -95,7 +95,9 @@ private fun Icon.readPicture(context: Context, maxEdge: Int): Bitmap? {
     }
     val drawable = loadDrawable(context) ?: return null
     if (drawable is BitmapDrawable) return drawable.bitmap
-    val (width, height) = pictureDimensions(drawable.intrinsicWidth, drawable.intrinsicHeight, maxEdge)
+    val intrinsicWidth = drawable.intrinsicWidth.takeIf { it > 0 } ?: maxEdge
+    val intrinsicHeight = drawable.intrinsicHeight.takeIf { it > 0 } ?: maxEdge
+    val (width, height) = pictureDimensions(intrinsicWidth, intrinsicHeight, maxEdge)
     return drawable.toBitmap(width, height)
 }
 
