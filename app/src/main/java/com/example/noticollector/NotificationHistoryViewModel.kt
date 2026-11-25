@@ -16,10 +16,12 @@ import java.text.Collator
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
@@ -33,6 +35,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val PAGE_SIZE = 50
+private const val SEARCH_DEBOUNCE_MS = 250L
 
 enum class NotificationDisplayMode { ALL, BY_APP }
 
@@ -112,7 +115,7 @@ private data class HistoryPage(
     val apps: List<NotificationApp> = emptyList(),
 )
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 @HiltViewModel
 class NotificationHistoryViewModel @Inject constructor(
     private val history: NotificationHistory,
@@ -125,6 +128,7 @@ class NotificationHistoryViewModel @Inject constructor(
     private val settingsSaveFailed = MutableStateFlow(false)
     private val pages = request.map { it.query }
         .distinctUntilChanged()
+        .debounce { query -> if (query.text.isEmpty()) 0L else SEARCH_DEBOUNCE_MS }
         .flatMapLatest<HistoryQuery, HistoryPage?> { query ->
             if (query.isAppOverview) {
                 history.observeAppsWithNotifications().map { apps -> HistoryPage(query, apps = apps) }
