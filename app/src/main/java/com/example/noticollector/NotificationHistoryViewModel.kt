@@ -188,14 +188,41 @@ class NotificationHistoryViewModel @Inject constructor(
         emit(apps)
     }.flowOn(Dispatchers.IO)
 
+    private val imageCache = object : LruCache<Long, NotificationImagesUi>(
+        ((Runtime.getRuntime().maxMemory() / 1024L) / 8L).toInt().coerceIn(8 * 1024, 32 * 1024)
+    ) {
+        override fun sizeOf(key: Long, value: NotificationImagesUi): Int {
+            val pictureBytes = value.picture?.allocationByteCount ?: 0
+            val largeIconBytes = value.largeIcon?.allocationByteCount ?: 0
+            return ((pictureBytes + largeIconBytes) / 1024).coerceAtLeast(1)
+        }
+    }
+
+    fun getCachedPicture(notificationId: Long): NotificationImagesUi? = imageCache[notificationId]
+
     fun observePicture(notificationId: Long): Flow<NotificationImagesUi> =
         history.observePicture(notificationId)
             .distinctUntilChanged()
             .map { saved ->
-                NotificationImagesUi(
-                    picture = saved?.picture?.let { BitmapFactory.decodeByteArray(it, 0, it.size) },
-                    largeIcon = saved?.largeIcon?.let { BitmapFactory.decodeByteArray(it, 0, it.size) },
+                if (saved == null) {
+                    imageCache.remove(notificationId)
+                    return@map NotificationImagesUi()
+                }
+                val cached = imageCache[notificationId]
+                if (cached != null &&
+                    (saved.picture == null) == (cached.picture == null) &&
+                    (saved.largeIcon == null) == (cached.largeIcon == null)
+                ) {
+                    return@map cached
+                }
+                val decoded = NotificationImagesUi(
+                    picture = saved.picture?.let { BitmapFactory.decodeByteArray(it, 0, it.size) },
+                    largeIcon = saved.largeIcon?.let { BitmapFactory.decodeByteArray(it, 0, it.size) },
                 )
+                if (decoded.picture != null || decoded.largeIcon != null) {
+                    imageCache.put(notificationId, decoded)
+                }
+                decoded
             }
             .flowOn(Dispatchers.Default)
 
@@ -264,17 +291,20 @@ class NotificationHistoryViewModel @Inject constructor(
                 try {
                     history.deleteAllNotifications()
                     launchStore.clear()
+                    imageCache.evictAll()
                 } catch (_: SQLiteException) {}
             }
             is NotificationHistoryIntent.NotificationDeleted -> viewModelScope.launch {
                 try {
                     history.deleteNotification(intent.id)
                     launchStore.remove(intent.id)
+                    imageCache.remove(intent.id)
                 } catch (_: SQLiteException) {}
             }
             is NotificationHistoryIntent.DeleteAppConfirmed -> viewModelScope.launch {
                 try {
                     history.deleteNotificationsByPackage(intent.packageName)
+                    imageCache.evictAll()
                 } catch (_: SQLiteException) {}
             }
         }

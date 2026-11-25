@@ -117,6 +117,7 @@ class MainActivity : ComponentActivity() {
                                 openSettings = ::openNotificationSettings,
                                 openNotification = ::openNotification,
                                 observePicture = viewModel::observePicture,
+                                getCachedPicture = viewModel::getCachedPicture,
                                 loadAppIcon = viewModel::loadAppIcon,
                                 getCachedAppIcon = viewModel::getCachedAppIcon,
                                 modifier = Modifier.padding(innerPadding)
@@ -191,6 +192,7 @@ private fun NotificationScreen(
     openSettings: () -> Unit,
     openNotification: (SavedNotification) -> Unit,
     observePicture: (Long) -> Flow<NotificationImagesUi>,
+    getCachedPicture: (Long) -> NotificationImagesUi?,
     loadAppIcon: suspend (String) -> Bitmap?,
     getCachedAppIcon: (String) -> Bitmap?,
     modifier: Modifier = Modifier,
@@ -223,6 +225,7 @@ private fun NotificationScreen(
             onDeleteAppClick = { confirmDeleteApp = it },
             onNotificationClick = openNotification,
             observePicture = observePicture,
+            getCachedPicture = getCachedPicture,
             loadAppIcon = loadAppIcon,
             getCachedAppIcon = getCachedAppIcon,
             listState = listState,
@@ -389,6 +392,7 @@ private fun NotificationList(
     onDeleteAppClick: (NotificationApp) -> Unit,
     onNotificationClick: (SavedNotification) -> Unit,
     observePicture: (Long) -> Flow<NotificationImagesUi>,
+    getCachedPicture: (Long) -> NotificationImagesUi?,
     loadAppIcon: suspend (String) -> Bitmap?,
     getCachedAppIcon: (String) -> Bitmap?,
     listState: LazyListState,
@@ -467,6 +471,7 @@ private fun NotificationList(
                     SwipeToDismissNotificationCard(
                         notification = notification,
                         observePicture = observePicture,
+                        getCachedPicture = getCachedPicture,
                         loadAppIcon = loadAppIcon,
                         getCachedAppIcon = getCachedAppIcon,
                         onClick = { onNotificationClick(notification) },
@@ -533,6 +538,7 @@ internal fun NotificationAppIcon(
 private fun SwipeToDismissNotificationCard(
     notification: SavedNotification,
     observePicture: (Long) -> Flow<NotificationImagesUi>,
+    getCachedPicture: (Long) -> NotificationImagesUi?,
     loadAppIcon: suspend (String) -> Bitmap?,
     getCachedAppIcon: (String) -> Bitmap?,
     onClick: () -> Unit,
@@ -572,7 +578,7 @@ private fun SwipeToDismissNotificationCard(
             }
         }
     ) {
-        NotificationCard(notification, observePicture, loadAppIcon, getCachedAppIcon, onClick)
+        NotificationCard(notification, observePicture, getCachedPicture, loadAppIcon, getCachedAppIcon, onClick)
     }
 }
 
@@ -580,12 +586,16 @@ private fun SwipeToDismissNotificationCard(
 private fun NotificationCard(
     notification: SavedNotification,
     observePicture: (Long) -> Flow<NotificationImagesUi>,
+    getCachedPicture: (Long) -> NotificationImagesUi?,
     loadAppIcon: suspend (String) -> Bitmap?,
     getCachedAppIcon: (String) -> Bitmap?,
     onClick: () -> Unit,
 ) {
+    val initialImages = remember(notification.id, getCachedPicture) {
+        getCachedPicture(notification.id) ?: NotificationImagesUi()
+    }
     val pictureFlow = remember(notification.id, observePicture) { observePicture(notification.id) }
-    val images by pictureFlow.collectAsStateWithLifecycle(initialValue = NotificationImagesUi())
+    val images by pictureFlow.collectAsStateWithLifecycle(initialValue = initialImages)
     val timestamp = remember(notification.postedAt) {
         DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
             .format(Date(notification.postedAt))
