@@ -14,18 +14,30 @@ import dagger.hilt.components.SingletonComponent
 import java.io.File
 import javax.inject.Singleton
 
+/**
+ * 수집된 알림([SavedNotification]), 앱별 수집 규칙([NotificationCollectionRule]),
+ * 알림 이미지([SavedNotificationPicture])를 저장하는 Room 로컬 데이터베이스 (현재 스키마 v9).
+ */
 @Database(
     entities = [SavedNotification::class, NotificationCollectionRule::class, SavedNotificationPicture::class],
     version = 9,
     exportSchema = false,
 )
 abstract class NotificationDatabase : RoomDatabase() {
+    /** 알림 기록, 수집 규칙, 이미지 테이블에 접근하는 DAO를 반환한다. */
     abstract fun notificationHistory(): NotificationHistory
 }
 
+/**
+ * Room 데이터베이스와 DAO 인스턴스를 Hilt 싱글톤으로 제공하는 DI 모듈.
+ */
 @Module
 @InstallIn(SingletonComponent::class)
 object NotificationDatabaseModule {
+    /**
+     * 클라우드 백업에서 제외되는 `noBackupFilesDir` 경로에 `notifications.db`를 생성·오픈하고,
+     * v1~v9 사이의 모든 스키마 마이그레이션을 등록한다.
+     */
     @Provides
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): NotificationDatabase =
@@ -45,11 +57,16 @@ object NotificationDatabaseModule {
         )
             .build()
 
+    /** [NotificationDatabase]로부터 [NotificationHistory] DAO를 추출해 주입한다. */
     @Provides
     fun provideHistory(database: NotificationDatabase): NotificationHistory =
         database.notificationHistory()
 }
 
+/**
+ * v8 -> v9 마이그레이션: 더 이상 사용하지 않는 `raw_extras` 컬럼을 `notifications` 테이블에서 제거한다.
+ * 테이블 재생성 과정에서 외래 키 CASCADE로 이미지 데이터가 유실되지 않도록 임시 백업 후 복원한다.
+ */
 private object DropRawExtras : Migration(8, 9) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL(
@@ -108,12 +125,14 @@ private object DropRawExtras : Migration(8, 9) {
     }
 }
 
+/** v7 -> v8 마이그레이션: 알림 원본 extras 저장용 `raw_extras` 컬럼을 추가한다. (v9에서 제거됨) */
 private object AddRawExtras : Migration(7, 8) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE notifications ADD COLUMN raw_extras TEXT NOT NULL DEFAULT ''")
     }
 }
 
+/** v6 -> v7 마이그레이션: `notification_pictures` 테이블에 `large_icon` 컬럼을 추가하고 `picture`를 nullable로 변경한다. */
 private object AddLargeIcons : Migration(6, 7) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL(
@@ -138,6 +157,7 @@ private object AddLargeIcons : Migration(6, 7) {
     }
 }
 
+/** v5 -> v6 마이그레이션: 앱별 최신 알림 조회 성능을 위한 복합 인덱스(`notifications_by_app_and_time`)를 추가한다. */
 private object IndexNotificationsByApp : Migration(5, 6) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL(
@@ -147,6 +167,7 @@ private object IndexNotificationsByApp : Migration(5, 6) {
     }
 }
 
+/** v4 -> v5 마이그레이션: 알림 첨부 이미지 저장용 `notification_pictures` 테이블을 생성한다. */
 private object AddPictures : Migration(4, 5) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL(
@@ -161,6 +182,7 @@ private object AddPictures : Migration(4, 5) {
     }
 }
 
+/** v3 -> v4 마이그레이션: 앱별 수집 ON/OFF 규칙 테이블(`notification_apps`)을 생성하고 기존 알림 앱들을 기본 활성화로 등록한다. */
 private object AddCollectionRules : Migration(3, 4) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL(
@@ -184,6 +206,10 @@ private object AddCollectionRules : Migration(3, 4) {
     }
 }
 
+/**
+ * v1 또는 v2 -> v3 마이그레이션: `notifications` 테이블 스키마를 정규화하고
+ * 중복 방지 유니크 인덱스 및 최신순 정렬 인덱스를 추가한다.
+ */
 private class MigrateNotificationHistory(private val fromVersion: Int) : Migration(fromVersion, 3) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL(
@@ -199,7 +225,7 @@ private class MigrateNotificationHistory(private val fromVersion: Int) : Migrati
             )
             """.trimIndent()
         )
-        // Version 1 kept the package in Android's user|package|... key.
+        // Version 1에서는 별도 package_name 컬럼 없이 Android의 "user|package|..." 키 문자열에서 패키지명을 추출한다.
         val keyTail = "substr(notification_key, instr(notification_key, '|') + 1)"
         val legacyPackage = """
             CASE WHEN instr(notification_key, '|') > 0

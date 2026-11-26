@@ -95,9 +95,17 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
+/**
+ * 앱의 단일 진입점 Activity.
+ * Jetpack Compose 기반으로 알림 기록 화면([NotificationScreen])과
+ * 앱별 수집 설정 화면([NotificationSettingsScreen])을 전환해 표시한다.
+ */
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+    /** 알림 카드 탭 시 원본 알림의 `PendingIntent`를 실행하기 위한 메모리 캐시 */
     @Inject lateinit var launchStore: NotificationLaunchStore
+
+    /** 알림 목록, 검색, 설정 상태를 관리하는 ViewModel */
     private val viewModel: NotificationHistoryViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -106,6 +114,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val state by viewModel.state.collectAsStateWithLifecycle()
             val settings by viewModel.settings.collectAsStateWithLifecycle()
+            // 설정 화면을 열었다가 돌아와도 알림 목록의 스크롤 위치를 유지하기 위한 SaveableStateHolder
             val historyStateHolder = rememberSaveableStateHolder()
             NotiCollectorTheme {
                 Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
@@ -138,6 +147,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * 화면에 복귀할 때마다 시스템의 '알림 접근' 권한 허용 여부를 다시 검사해 UI 배너에 반영한다.
+     */
     override fun onResume() {
         super.onResume()
         viewModel.dispatch(
@@ -147,6 +159,7 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    /** 안드로이드 시스템의 '알림 접근' 설정 화면으로 이동한다. */
     private fun openNotificationSettings() {
         try {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
@@ -155,6 +168,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * 알림 카드를 탭했을 때 원본 알림 화면 또는 해당 앱을 실행한다.
+     *
+     * 1. [launchStore]에 캐시된 [PendingIntent]가 있으면 우선 실행해 원본 화면으로 바로 이동한다.
+     * 2. 만료·취소되었거나 캐시에 없으면 패키지명의 런처 인텐트로 해당 앱을 대신 실행한다.
+     */
     private fun openNotification(notification: SavedNotification) {
         val pendingIntent = launchStore.get(notification.id)
         if (pendingIntent != null) {
@@ -190,6 +209,13 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/**
+ * 알림 기록 메인 화면의 최상위 Composable.
+ *
+ * - 탭별·앱별 스크롤 상태([LazyListState])를 독립적으로 유지한다.
+ * - 스크롤이 내려간 상태에서는 우측 하단에 '맨 위로 이동' FAB을 표시한다.
+ * - 전체 삭제 및 앱별 삭제 확인 다이얼로그 상태를 관리한다.
+ */
 @Composable
 private fun NotificationScreen(
     state: NotificationHistoryState,
@@ -202,11 +228,15 @@ private fun NotificationScreen(
     getCachedAppIcon: (String) -> Bitmap?,
     modifier: Modifier = Modifier,
 ) {
+    // 앱별 상세 화면에서 시스템 뒤로가기 버튼을 누르면 앱 목록으로 복귀한다.
     BackHandler(enabled = state.openApp != null) {
         onIntent(NotificationHistoryIntent.AppClosed)
     }
+    /** '모두' 탭의 스크롤 상태 */
     val allListState = rememberLazyListState()
+    /** '앱별' 탭의 앱 목록 스크롤 상태 */
     val appOverviewListState = rememberLazyListState()
+    /** 특정 앱 상세 알림 목록의 스크롤 상태 (다른 앱을 열 때마다 초기화됨) */
     val appDetailListState = key(state.openApp?.packageName) {
         rememberLazyListState()
     }
@@ -216,10 +246,13 @@ private fun NotificationScreen(
         else -> appDetailListState
     }
     val scope = rememberCoroutineScope()
+    /** 목록이 위로 스크롤 가능한 상태일 때만 맨 위로 이동 FAB을 표시하기 위한 파생 상태 */
     val showScrollToTop by remember(listState) {
         derivedStateOf { listState.canScrollBackward }
     }
+    /** '전체 삭제' 확인 다이얼로그 표시 여부 */
     var confirmDeleteAll by remember { mutableStateOf(false) }
+    /** '앱별 알림 삭제' 확인 다이얼로그 대상 앱 (`null`이면 숨김) */
     var confirmDeleteApp by remember { mutableStateOf<NotificationApp?>(null) }
     Box(modifier.fillMaxSize().imePadding()) {
         NotificationList(
@@ -271,6 +304,9 @@ private fun NotificationScreen(
     }
 }
 
+/**
+ * 알림 전체 삭제 또는 특정 앱 알림 삭제 전 사용자 확인을 받는 공통 AlertDialog.
+ */
 @Composable
 private fun DeleteConfirmDialog(
     title: String,
@@ -298,6 +334,10 @@ private fun DeleteConfirmDialog(
     )
 }
 
+/**
+ * 리스트 상단에 고정(`stickyHeader`)되는 검색창, 보기 모드 탭(모두/앱별),
+ * 설정 버튼 및 삭제 액션 바를 렌더링한다.
+ */
 @Composable
 private fun NotificationFilters(
     state: NotificationHistoryState,
@@ -388,6 +428,10 @@ private fun NotificationFilters(
     }
 }
 
+/**
+ * 필터 헤더, 권한 안내 카드, 로딩/빈 상태 안내, 앱 목록 또는 알림 카드 리스트를 렌더링하는 [LazyColumn].
+ * 리스트 최하단 아이템이 화면에 노출되면 자동으로 [NotificationHistoryIntent.LoadMore]를 발생시켜 페이징을 수행한다.
+ */
 @Composable
 private fun NotificationList(
     state: NotificationHistoryState,
@@ -402,11 +446,13 @@ private fun NotificationList(
     getCachedAppIcon: (String) -> Bitmap?,
     listState: LazyListState,
 ) {
+    /** 로케일 변경 시에만 재생성해 모든 알림 카드에서 공유하는 날짜·시각 포맷터 */
     val configuration = LocalConfiguration.current
     val dateFormat = remember(configuration) {
         DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
     }
     val lastNotificationId = state.notifications.lastOrNull()?.id
+    // 마지막 알림 카드가 보이고 더 이상 아래로 스크롤할 수 없을 때 다음 페이지를 요청한다.
     LaunchedEffect(listState, state.hasMore, lastNotificationId) {
         if (!state.hasMore || lastNotificationId == null) return@LaunchedEffect
 
@@ -494,6 +540,7 @@ private fun NotificationList(
     }
 }
 
+/** '앱별' 개요 목록에서 각 앱의 아이콘과 이름을 표시하는 행 Composable. */
 @Composable
 private fun NotificationAppRow(
     app: NotificationApp,
@@ -508,6 +555,10 @@ private fun NotificationAppRow(
     )
 }
 
+/**
+ * 앱 아이콘을 메모리 캐시에서 우선 표시하고, 캐시에 없으면 비동기로 로드하는 공용 아이콘 Composable.
+ * 아이콘을 불러올 수 없고 [showInitial]이 true이면 앱 이름 첫 글자를 원형 배지로 대체 표시한다.
+ */
 @Composable
 internal fun NotificationAppIcon(
     app: NotificationApp,
@@ -544,6 +595,10 @@ internal fun NotificationAppIcon(
     }
 }
 
+/**
+ * 개별 알림 카드에 오른쪽 스와이프(`StartToEnd`) 삭제 제스처를 감싸는 래퍼 Composable.
+ * 스와이프가 완료되면 [onDelete] 콜백을 호출해 DB에서 알림을 제거한다.
+ */
 @Composable
 private fun SwipeToDismissNotificationCard(
     notification: SavedNotification,
@@ -593,6 +648,10 @@ private fun SwipeToDismissNotificationCard(
     }
 }
 
+/**
+ * 단일 알림의 앱 아이콘, 앱 이름, 수신 시각, 제목, 본문, 우측 Large Icon, 하단 첨부 이미지를 표시하는 카드.
+ * 이미지 캐시([getCachedPicture])를 초기값으로 사용해 스크롤 재진입 시 깜빡임 없이 렌더링한다.
+ */
 @Composable
 private fun NotificationCard(
     notification: SavedNotification,

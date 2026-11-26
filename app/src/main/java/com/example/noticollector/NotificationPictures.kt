@@ -17,9 +17,18 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import kotlin.math.roundToInt
 
+/** 알림 첨부 큰 이미지(BigPicture / 메시지 이미지)의 최대 가로·세로 변 길이(px) */
 private const val MAX_PICTURE_EDGE = 768
+
+/** 알림 우측 썸네일(Large Icon)의 최대 가로·세로 변 길이(px) */
 private const val MAX_LARGE_ICON_EDGE = 192
 
+/**
+ * 알림에서 추출해 WebP 바이트 배열로 압축한 이미지 묶음.
+ *
+ * @property picture 본문 하단에 표시되는 첨부 이미지
+ * @property largeIcon 알림 우측에 표시되는 썸네일/프로필 이미지
+ */
 internal data class NotificationImages(
     val picture: ByteArray? = null,
     val largeIcon: ByteArray? = null,
@@ -43,6 +52,10 @@ internal data class NotificationImages(
     }
 }
 
+/**
+ * [Notification]에서 첨부 이미지와 Large Icon을 모두 추출·압축한다.
+ * 둘 다 없으면 `null`을 반환한다.
+ */
 internal fun readNotificationImages(context: Context, notification: Notification): NotificationImages? {
     val picture = readNotificationPicture(context, notification)
     val largeIcon = readNotificationLargeIcon(context, notification)
@@ -50,6 +63,10 @@ internal fun readNotificationImages(context: Context, notification: Notification
     return NotificationImages(picture = picture, largeIcon = largeIcon)
 }
 
+/**
+ * 알림의 BigPicture(`EXTRA_PICTURE`, `EXTRA_PICTURE_ICON`) 또는
+ * `MessagingStyle` 마지막 메시지의 이미지 URI를 읽어 WebP 바이트 배열로 인코딩한다.
+ */
 internal fun readNotificationPicture(context: Context, notification: Notification): ByteArray? {
     val extras = notification.extras
     val picture = BundleCompat.getParcelable(extras, Notification.EXTRA_PICTURE, Bitmap::class.java)
@@ -64,6 +81,10 @@ internal fun readNotificationPicture(context: Context, notification: Notificatio
     return encodeBitmap(picture, MAX_PICTURE_EDGE)
 }
 
+/**
+ * 알림의 Large Icon(`getLargeIcon()`, `EXTRA_LARGE_ICON_BIG`, `EXTRA_LARGE_ICON`)을
+ * 우선순위대로 조회해 WebP 바이트 배열로 인코딩한다.
+ */
 internal fun readNotificationLargeIcon(context: Context, notification: Notification): ByteArray? {
     val extras = notification.extras
     @Suppress("DEPRECATION")
@@ -79,6 +100,10 @@ internal fun readNotificationLargeIcon(context: Context, notification: Notificat
     return encodeBitmap(iconBitmap, MAX_LARGE_ICON_EDGE)
 }
 
+/**
+ * [Bitmap]을 [maxEdge] 이내로 비율 유지 축소한 뒤 품질 85의 WebP 바이트 배열로 압축한다.
+ * HARDWARE 비트맵은 압축이 불가능하므로 소프트웨어 `ARGB_8888` 사본으로 변환해 처리한다.
+ */
 private fun encodeBitmap(bitmap: Bitmap, maxEdge: Int): ByteArray? {
     if (bitmap.width <= 0 || bitmap.height <= 0) return null
     val (width, height) = pictureDimensions(bitmap.width, bitmap.height, maxEdge)
@@ -105,6 +130,11 @@ private fun encodeBitmap(bitmap: Bitmap, maxEdge: Int): ByteArray? {
     }
 }
 
+/**
+ * [Icon] 객체를 [Bitmap]으로 로드한다.
+ * URI 기반 아이콘은 OOM 방지를 위해 [ContentResolver.readPicture]로 다운샘플링해 읽고,
+ * 고유 크기가 없는 Drawable(`intrinsicWidth <= 0`)은 [maxEdge]를 기본 크기로 사용한다.
+ */
 private fun Icon.readPicture(context: Context, maxEdge: Int): Bitmap? {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
         (type == Icon.TYPE_URI || type == Icon.TYPE_URI_ADAPTIVE_BITMAP)
@@ -119,6 +149,10 @@ private fun Icon.readPicture(context: Context, maxEdge: Int): Bitmap? {
     return drawable.toBitmap(width, height)
 }
 
+/**
+ * `content://` URI 이미지를 2단계 디코딩(`inJustDecodeBounds` -> `inSampleSize`)으로
+ * 메모리를 절약하며 [Bitmap]으로 읽어온다. 접근 권한 거부나 I/O 오류 시 `null`을 반환한다.
+ */
 private fun ContentResolver.readPicture(uri: Uri, maxEdge: Int): Bitmap? {
     if (uri.scheme != ContentResolver.SCHEME_CONTENT) return null
     return try {
@@ -140,6 +174,10 @@ private fun ContentResolver.readPicture(uri: Uri, maxEdge: Int): Bitmap? {
     }
 }
 
+/**
+ * 원본 가로·세로 크기를 종횡비를 유지한 채 긴 변이 [maxEdge]를 넘지 않도록 계산한다.
+ * 최소 크기는 1×1px을 보장한다.
+ */
 private fun pictureDimensions(width: Int, height: Int, maxEdge: Int): Pair<Int, Int> {
     val longestEdge = maxOf(width, height)
     val scale = if (longestEdge > maxEdge) maxEdge.toFloat() / longestEdge else 1f

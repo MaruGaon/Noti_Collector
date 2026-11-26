@@ -13,8 +13,29 @@ import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
+/**
+ * UI와 DAO 간에 앱 식별 정보를 전달하기 위한 경량 모델.
+ *
+ * @property packageName Android 앱 패키지명 (예: `com.kakao.talk`)
+ * @property name 사용자에게 표시되는 앱 이름
+ */
 data class NotificationApp(val packageName: String, val name: String)
 
+/**
+ * 수집된 개별 알림 기록을 저장하는 Room 엔티티 (`notifications` 테이블).
+ *
+ * - `notifications_unique`: 동일한 알림 키·수신 시각·제목·본문의 중복 저장을 방지하는 유니크 인덱스
+ * - `notifications_by_time`: 전체 최신순 조회 성능을 위한 인덱스
+ * - `notifications_by_app_and_time`: 앱별 최신순 조회 성능을 위한 인덱스
+ *
+ * @property id 자동 증가 기본 키
+ * @property notificationKey 안드로이드 시스템이 부여한 `StatusBarNotification.key`
+ * @property packageName 알림을 보낸 앱의 패키지명
+ * @property appName 알림 수신 시점의 앱 표시 이름
+ * @property title 알림 제목 (없으면 빈 문자열)
+ * @property body 알림 본문 (없으면 빈 문자열)
+ * @property postedAt 알림이 게시된 시각 (Epoch 밀리초)
+ */
 @Entity(
     tableName = "notifications",
     indices = [
@@ -45,6 +66,14 @@ data class SavedNotification(
     @ColumnInfo(name = "posted_at") val postedAt: Long,
 )
 
+/**
+ * 앱별 알림 수집 허용 여부를 저장하는 Room 엔티티 (`notification_apps` 테이블).
+ *
+ * @property packageName 기본 키로 사용되는 앱 패키지명
+ * @property appName 앱 표시 이름
+ * @property enabled 알림 수집 활성화 여부 (true면 저장, false면 무시)
+ * @property enabledSince 수집을 다시 켠 시각(Epoch 밀리초). 이 시각 이전의 기존 활성 알림이 재전달될 때 중복 수집을 막기 위해 사용한다.
+ */
 @Entity(tableName = "notification_apps")
 data class NotificationCollectionRule(
     @PrimaryKey @ColumnInfo(name = "package_name") val packageName: String,
@@ -53,6 +82,15 @@ data class NotificationCollectionRule(
     @ColumnInfo(name = "enabled_since") val enabledSince: Long? = null,
 )
 
+/**
+ * 알림에 첨부된 이미지 바이너리(WebP)를 별도 테이블로 분리 저장하는 Room 엔티티 (`notification_pictures` 테이블).
+ * 목록 쿼리 시 무거운 BLOB 데이터를 함께 읽지 않도록 분리했으며,
+ * 부모 [SavedNotification]이 삭제되면 외래 키 `CASCADE`로 함께 삭제된다.
+ *
+ * @property notificationId 참조하는 [SavedNotification.id]
+ * @property picture 빅 픽처/메시지 첨부 이미지의 WebP 바이트 배열
+ * @property largeIcon 알림 우측 썸네일(Large Icon)의 WebP 바이트 배열
+ */
 @Entity(
     tableName = "notification_pictures",
     foreignKeys = [
@@ -69,6 +107,7 @@ data class SavedNotificationPicture(
     val picture: ByteArray? = null,
     @ColumnInfo(name = "large_icon") val largeIcon: ByteArray? = null,
 ) {
+    /** ByteArray 참조 비교 대신 실제 바이트 내용을 비교해 Flow의 `distinctUntilChanged()`가 정확히 동작하도록 한다. */
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (javaClass != other?.javaClass) return false
@@ -90,11 +129,19 @@ data class SavedNotificationPicture(
     }
 }
 
+/**
+ * 알림 기록, 이미지, 앱별 수집 규칙에 대한 모든 DB 조회·저장·삭제 연산을 정의하는 Room DAO.
+ */
 @Dao
 abstract class NotificationHistory {
+    /** 알림을 삽입한다. 유니크 인덱스 충돌 시 무시하고 `-1L`을 반환한다. */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     protected abstract suspend fun save(notification: SavedNotification): Long
 
+    /**
+     * 이미 텍스트로 저장되었으나 이미지가 아직 없는 동일 알림의 ID를 찾는다.
+     * 텍스트 알림이 먼저 도착한 뒤 이미지가 추가되어 재전송되는 경우 이미지를 보충하기 위해 사용한다.
+     */
     @Query(
         """
         SELECT id FROM notifications
@@ -109,6 +156,10 @@ abstract class NotificationHistory {
         body: String,
     ): Long?
 
+    /**
+     * 지정한 알림의 이미지를 저장한다.
+     * 해당 앱의 수집 규칙이 여전히 활성화되어 있고 `enabled_since` 조건을 만족할 때만 삽입한다.
+     */
     @Query(
         """
         INSERT OR IGNORE INTO notification_pictures (notification_id, picture, large_icon)
@@ -125,21 +176,30 @@ abstract class NotificationHistory {
         largeIcon: ByteArray? = null,
     )
 
+    /** 특정 알림 ID의 첨부 이미지 및 Large Icon 변화를 실시간 Flow로 관찰한다. */
     @Query("SELECT * FROM notification_pictures WHERE notification_id = :notificationId")
     abstract fun observePicture(notificationId: Long): Flow<SavedNotificationPicture?>
 
+    /** 처음 알림이 수신된 앱을 기본 활성화 상태로 등록한다. 이미 존재하면 무시한다. */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     protected abstract suspend fun registerApp(rule: NotificationCollectionRule)
 
+    /** 특정 패키지명의 현재 수집 규칙을 조회한다. */
     @Query("SELECT * FROM notification_apps WHERE package_name = :packageName")
     protected abstract suspend fun collectionRule(packageName: String): NotificationCollectionRule?
 
+    /** 앱별 수집 규칙을 삽입하거나 기존 규칙을 갱신한다. */
     @Upsert
     protected abstract suspend fun saveRule(rule: NotificationCollectionRule)
 
+    /** 저장된 모든 앱의 수집 규칙 목록을 실시간 Flow로 관찰한다. */
     @Query("SELECT * FROM notification_apps")
     abstract fun observeCollectionRules(): Flow<List<NotificationCollectionRule>>
 
+    /**
+     * 특정 앱의 알림 수집 ON/OFF 설정을 변경한다.
+     * 기존 상태와 동일하면 불필요한 쓰기를 건너뛰고, 새로 켤 때는 현재 시각을 `enabledSince`로 기록한다.
+     */
     @Transaction
     open suspend fun setCollectionEnabled(app: NotificationApp, enabled: Boolean) {
         if (collectionRule(app.packageName)?.enabled == enabled) return
@@ -153,6 +213,16 @@ abstract class NotificationHistory {
         )
     }
 
+    /**
+     * 앱 수집 규칙을 확인한 뒤 알림(및 선택적 이미지)을 하나의 트랜잭션으로 저장한다.
+     *
+     * 1. 앱이 미등록이면 기본 활성화 상태로 등록한다.
+     * 2. 수집이 꺼져 있거나 `enabledSince` 이전 시각의 알림이면 무시(`null` 반환)한다.
+     * 3. 텍스트와 이미지가 모두 비어 있는 빈 알림은 저장하지 않는다.
+     * 4. 중복 알림이면 이미지가 아직 없는 기존 레코드 ID를 찾아 반환한다.
+     *
+     * @return 저장되었거나 이미지 보충 대상인 알림 ID, 저장 대상이 아니면 `null`
+     */
     @Transaction
     open suspend fun capture(
         app: NotificationApp,
@@ -163,7 +233,7 @@ abstract class NotificationHistory {
     ): Long? {
         registerApp(NotificationCollectionRule(app.packageName, app.name))
         val rule = collectionRule(app.packageName) ?: return null
-        // An active notification may be delivered again when the listener reconnects.
+        // 리스너가 재연결될 때 이미 떠 있던 오래된 알림이 다시 전달될 수 있으므로 enabledSince 이전은 제외한다.
         if (!rule.enabled || postedAt < (rule.enabledSince ?: Long.MIN_VALUE)) return null
         val record = notification()
         if (picture == null && largeIcon == null && record.title.isBlank() && record.body.isBlank()) return null
@@ -176,6 +246,13 @@ abstract class NotificationHistory {
         return notificationId
     }
 
+    /**
+     * 최신순으로 알림 목록을 조회한다.
+     *
+     * @param packageName 특정 앱으로 필터링할 패키지명 (`null`이면 전체 앱)
+     * @param query 제목 또는 본문 검색어 (빈 문자열이면 전체)
+     * @param limit 조회할 최대 건수 (페이징 판단을 위해 ViewModel에서 `pageSize + 1`을 전달한다)
+     */
     @Query(
         """
         SELECT * FROM notifications
@@ -188,6 +265,10 @@ abstract class NotificationHistory {
     )
     abstract fun observeRecent(packageName: String?, query: String, limit: Int): Flow<List<SavedNotification>>
 
+    /**
+     * 저장된 알림이 1건 이상 존재하는 앱 목록을 가장 최근 알림 수신 시각 내림차순으로 관찰한다.
+     * '앱별' 탭의 앱 개요 화면에서 사용한다.
+     */
     @Query(
         """
         SELECT notification.package_name AS packageName, notification.app_name AS name
@@ -203,12 +284,15 @@ abstract class NotificationHistory {
     )
     abstract fun observeAppsWithNotifications(): Flow<List<NotificationApp>>
 
+    /** 저장된 모든 알림 기록을 삭제한다. (연결된 이미지도 외래 키 CASCADE로 함께 삭제됨) */
     @Query("DELETE FROM notifications")
     abstract suspend fun deleteAllNotifications()
 
+    /** 특정 ID의 알림 1건을 삭제한다. */
     @Query("DELETE FROM notifications WHERE id = :id")
     abstract suspend fun deleteNotification(id: Long)
 
+    /** 특정 앱(패키지명)의 모든 알림 기록을 삭제한다. */
     @Query("DELETE FROM notifications WHERE package_name = :packageName")
     abstract suspend fun deleteNotificationsByPackage(packageName: String)
 }

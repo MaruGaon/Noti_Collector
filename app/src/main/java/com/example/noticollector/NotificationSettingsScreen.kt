@@ -35,6 +35,19 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
+/**
+ * 설치된 앱 및 알림 이력이 있는 앱별로 알림 수집 ON/OFF 여부를 설정하는 화면.
+ *
+ * - 상단 검색창으로 앱 이름 또는 패키지명을 실시간 필터링할 수 있다.
+ * - 각 행 전체에 [toggleable]을 적용해 스위치 외 영역을 탭해도 수집 상태를 전환할 수 있다.
+ * - [imePadding]과 [rememberSaveable]을 적용해 키보드 표시 및 화면 회전 시에도 쾌적하게 동작한다.
+ *
+ * @param state 앱 목록과 저장 실패 여부를 담은 설정 화면 UI 상태
+ * @param onIntent 설정 닫기·스위치 변경 이벤트를 ViewModel로 전달하는 콜백
+ * @param loadAppIcon 앱 아이콘 비동기 로더
+ * @param modifier 외부에서 전달받는 레이아웃 Modifier (주로 Scaffold의 `innerPadding`)
+ * @param getCachedAppIcon 메모리 캐시된 앱 아이콘 즉시 조회 함수
+ */
 @Composable
 fun NotificationSettingsScreen(
     state: NotificationSettingsState,
@@ -43,7 +56,9 @@ fun NotificationSettingsScreen(
     modifier: Modifier = Modifier,
     getCachedAppIcon: (String) -> Bitmap? = { null },
 ) {
+    /** 뒤로가기 버튼 및 시스템 백 제스처에서 공통 사용하는 설정 화면 종료 콜백 */
     val close = { onIntent(NotificationHistoryIntent.SettingsClosed) }
+    /** 앱 목록 필터링용 검색어 (화면 회전 등 구성 변경 시에도 유지됨) */
     var searchQuery by rememberSaveable { mutableStateOf("") }
     BackHandler(onBack = close)
     Column(modifier.fillMaxSize().imePadding()) {
@@ -76,6 +91,7 @@ fun NotificationSettingsScreen(
         }
         val apps = state.apps
         val query = searchQuery.trim()
+        /** 앱 표시 이름 또는 패키지명에 검색어가 포함된 항목만 추린 결과 목록 */
         val filteredApps = apps?.let { list ->
             if (query.isEmpty()) {
                 list
@@ -129,6 +145,7 @@ fun NotificationSettingsScreen(
                                 )
                             }
                         }
+                        // 행 전체가 toggleable로 클릭을 처리하므로 Switch 자체 콜백은 null로 둔다.
                         Switch(checked = app.enabled, onCheckedChange = null)
                     }
                 }
