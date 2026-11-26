@@ -73,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -397,6 +398,10 @@ private fun NotificationList(
     getCachedAppIcon: (String) -> Bitmap?,
     listState: LazyListState,
 ) {
+    val configuration = LocalConfiguration.current
+    val dateFormat = remember(configuration) {
+        DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+    }
     val lastNotificationId = state.notifications.lastOrNull()?.id
     LaunchedEffect(listState, state.hasMore, lastNotificationId) {
         if (!state.hasMore || lastNotificationId == null) return@LaunchedEffect
@@ -470,6 +475,7 @@ private fun NotificationList(
                 items(state.notifications, key = { it.id }) { notification ->
                     SwipeToDismissNotificationCard(
                         notification = notification,
+                        dateFormat = dateFormat,
                         observePicture = observePicture,
                         getCachedPicture = getCachedPicture,
                         loadAppIcon = loadAppIcon,
@@ -537,6 +543,7 @@ internal fun NotificationAppIcon(
 @Composable
 private fun SwipeToDismissNotificationCard(
     notification: SavedNotification,
+    dateFormat: DateFormat,
     observePicture: (Long) -> Flow<NotificationImagesUi>,
     getCachedPicture: (Long) -> NotificationImagesUi?,
     loadAppIcon: suspend (String) -> Bitmap?,
@@ -578,13 +585,14 @@ private fun SwipeToDismissNotificationCard(
             }
         }
     ) {
-        NotificationCard(notification, observePicture, getCachedPicture, loadAppIcon, getCachedAppIcon, onClick)
+        NotificationCard(notification, dateFormat, observePicture, getCachedPicture, loadAppIcon, getCachedAppIcon, onClick)
     }
 }
 
 @Composable
 private fun NotificationCard(
     notification: SavedNotification,
+    dateFormat: DateFormat,
     observePicture: (Long) -> Flow<NotificationImagesUi>,
     getCachedPicture: (Long) -> NotificationImagesUi?,
     loadAppIcon: suspend (String) -> Bitmap?,
@@ -596,9 +604,8 @@ private fun NotificationCard(
     }
     val pictureFlow = remember(notification.id, observePicture) { observePicture(notification.id) }
     val images by pictureFlow.collectAsStateWithLifecycle(initialValue = initialImages)
-    val timestamp = remember(notification.postedAt) {
-        DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
-            .format(Date(notification.postedAt))
+    val timestamp = remember(notification.postedAt, dateFormat) {
+        dateFormat.format(Date(notification.postedAt))
     }
     Card(
         onClick = onClick,

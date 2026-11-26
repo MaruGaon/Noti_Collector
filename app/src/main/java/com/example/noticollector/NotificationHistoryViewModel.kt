@@ -13,10 +13,14 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.text.Collator
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -28,11 +32,11 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 private const val PAGE_SIZE = 50
 private const val SEARCH_DEBOUNCE_MS = 250L
@@ -137,6 +141,14 @@ class NotificationHistoryViewModel @Inject constructor(
                     .map { rows -> HistoryPage(query, rows = rows) }
             }
         }
+        .onEach { page ->
+            if (page != null) {
+                prefetchIcons(
+                    page.rows.take(page.query.limit).map { it.packageName } +
+                        page.apps.map { it.packageName }
+                )
+            }
+        }
         .onStart { emit(null) }
 
     val state = combine(request, pages, access) { current, page, granted ->
@@ -147,7 +159,6 @@ class NotificationHistoryViewModel @Inject constructor(
         val rows = matchingPage?.rows.orEmpty()
         val visible = rows.take(matchingPage?.query?.limit ?: query.limit)
         val apps = matchingPage?.apps.orEmpty()
-        prefetchIcons(visible.map { it.packageName } + apps.map { it.packageName })
         NotificationHistoryState(
             notifications = visible,
             apps = apps,
@@ -164,7 +175,6 @@ class NotificationHistoryViewModel @Inject constructor(
         if (open) {
             combine(history.observeCollectionRules(), launcherApps(), settingsSaveFailed) {
                     savedRules, installedApps, saveFailed ->
-                prefetchIcons(installedApps.map { it.packageName })
                 val rules = savedRules.associateBy { it.packageName }.toMutableMap()
                 installedApps.forEach { app ->
                     rules[app.packageName] = rules[app.packageName]?.copy(appName = app.name)
@@ -191,6 +201,7 @@ class NotificationHistoryViewModel @Inject constructor(
             .map { NotificationApp(it.packageName, packageManager.getApplicationLabel(it).toString()) }
         emit(apps)
     }.flowOn(Dispatchers.IO)
+        .onEach { apps -> prefetchIcons(apps.map { it.packageName }) }
 
     private val imageCache = object : LruCache<Long, NotificationImagesUi>(
         ((Runtime.getRuntime().maxMemory() / 1024L) / 8L).toInt().coerceIn(8 * 1024, 32 * 1024)
@@ -231,33 +242,32 @@ class NotificationHistoryViewModel @Inject constructor(
             .flowOn(Dispatchers.Default)
 
     private val iconCache = LruCache<String, Bitmap>(256)
+    private val pendingIconLoads = ConcurrentHashMap<String, Deferred<Bitmap?>>()
 
     fun getCachedAppIcon(packageName: String): Bitmap? = iconCache[packageName]
 
-    suspend fun loadAppIcon(packageName: String): Bitmap? = withContext(Dispatchers.IO) {
-        iconCache[packageName]?.let { return@withContext it }
-        try {
-            val bitmap = context.packageManager.getApplicationIcon(packageName).toBitmap(width = 128, height = 128)
-            iconCache.put(packageName, bitmap)
-            bitmap
-        } catch (_: PackageManager.NameNotFoundException) {
-            null
+    suspend fun loadAppIcon(packageName: String): Bitmap? {
+        iconCache[packageName]?.let { return it }
+        val deferred = pendingIconLoads.computeIfAbsent(packageName) { pkg ->
+            viewModelScope.async(Dispatchers.IO, start = CoroutineStart.LAZY) {
+                try {
+                    context.packageManager.getApplicationIcon(pkg).toBitmap(width = 128, height = 128)
+                        .also { iconCache.put(pkg, it) }
+                } catch (_: PackageManager.NameNotFoundException) {
+                    null
+                }
+            }
         }
+        deferred.invokeOnCompletion { pendingIconLoads.remove(packageName, deferred) }
+        return deferred.await()
     }
 
     private fun prefetchIcons(packageNames: List<String>) {
         val toLoad = packageNames.distinct().filter { iconCache[it] == null }
-        if (toLoad.isNotEmpty()) {
-            viewModelScope.launch(Dispatchers.IO) {
-                val pm = context.packageManager
-                for (pkg in toLoad) {
-                    if (iconCache[pkg] == null) {
-                        try {
-                            val bitmap = pm.getApplicationIcon(pkg).toBitmap(width = 128, height = 128)
-                            iconCache.put(pkg, bitmap)
-                        } catch (_: PackageManager.NameNotFoundException) {}
-                    }
-                }
+        if (toLoad.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            for (pkg in toLoad) {
+                loadAppIcon(pkg)
             }
         }
     }
