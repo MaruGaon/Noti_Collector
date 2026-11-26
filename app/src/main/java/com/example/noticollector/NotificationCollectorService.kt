@@ -97,7 +97,7 @@ class NotificationCollectorService : NotificationListenerService() {
                     }
                 }
                 if (notificationId != null) {
-                    launchStore.put(notificationId, sbn.notification.contentIntent)
+                    launchStore.put(notificationId, sbn.packageName, sbn.notification.contentIntent)
                 }
                 if (notificationId == null && imageOnlyCandidate == null) return@launch
                 val images = readNotificationImages(context, sbn.notification) ?: return@launch
@@ -112,7 +112,7 @@ class NotificationCollectorService : NotificationListenerService() {
                         largeIcon = images.largeIcon,
                     ) { record }
                     if (savedId != null) {
-                        launchStore.put(savedId, sbn.notification.contentIntent)
+                        launchStore.put(savedId, sbn.packageName, sbn.notification.contentIntent)
                     }
                 }
             } catch (error: SQLiteException) {

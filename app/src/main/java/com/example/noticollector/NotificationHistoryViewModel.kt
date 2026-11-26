@@ -433,6 +433,7 @@ class NotificationHistoryViewModel @Inject constructor(
             is NotificationHistoryIntent.DeleteAppConfirmed -> viewModelScope.launch {
                 try {
                     history.deleteNotificationsByPackage(intent.packageName)
+                    launchStore.removeByPackage(intent.packageName)
                     imageCache.evictAll()
                 } catch (_: SQLiteException) {}
             }

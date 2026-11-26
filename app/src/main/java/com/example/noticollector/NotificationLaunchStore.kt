@@ -16,31 +16,44 @@ private const val MAX_CACHED_INTENTS = 500
  */
 @Singleton
 class NotificationLaunchStore @Inject constructor() {
+    /** 캐시 항목: 패키지명별 일괄 정리를 위해 `packageName`과 `PendingIntent`를 함께 보관한다. */
+    private data class LaunchEntry(
+        val packageName: String,
+        val contentIntent: PendingIntent,
+    )
+
     /**
-     * 알림 ID를 키로 [PendingIntent]를 저장하는 스레드 안전 LRU 맵.
+     * 알림 ID를 키로 [LaunchEntry]를 저장하는 스레드 안전 LRU 맵.
      * accessOrder = true 설정으로 최근 조회된 항목이 유지되고, [MAX_CACHED_INTENTS]를 초과하면
      * 가장 오래 사용되지 않은 항목부터 자동 제거된다.
      */
-    private val intents: MutableMap<Long, PendingIntent> = Collections.synchronizedMap(
-        object : LinkedHashMap<Long, PendingIntent>(64, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, PendingIntent>): Boolean =
+    private val intents: MutableMap<Long, LaunchEntry> = Collections.synchronizedMap(
+        object : LinkedHashMap<Long, LaunchEntry>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, LaunchEntry>): Boolean =
                 size > MAX_CACHED_INTENTS
         }
     )
 
-    /** 알림 ID에 해당하는 [contentIntent]를 캐시에 등록한다. null이면 저장하지 않는다. */
-    fun put(notificationId: Long, contentIntent: PendingIntent?) {
+    /** 알림 ID에 해당하는 [packageName]과 [contentIntent]를 캐시에 등록한다. null이면 저장하지 않는다. */
+    fun put(notificationId: Long, packageName: String, contentIntent: PendingIntent?) {
         if (contentIntent != null) {
-            intents[notificationId] = contentIntent
+            intents[notificationId] = LaunchEntry(packageName, contentIntent)
         }
     }
 
     /** 알림 ID에 매핑된 [PendingIntent]를 조회한다. 만료되었거나 없으면 null을 반환한다. */
-    fun get(notificationId: Long): PendingIntent? = intents[notificationId]
+    fun get(notificationId: Long): PendingIntent? = intents[notificationId]?.contentIntent
 
     /** 알림이 삭제되거나 PendingIntent가 취소/실패했을 때 캐시에서 제거한다. */
     fun remove(notificationId: Long) {
         intents.remove(notificationId)
+    }
+
+    /** 특정 앱의 알림을 일괄 삭제할 때 해당 패키지의 모든 [PendingIntent]를 캐시에서 제거한다. */
+    fun removeByPackage(packageName: String) {
+        synchronized(intents) {
+            intents.values.removeAll { it.packageName == packageName }
+        }
     }
 
     /** 전체 알림 삭제 시 캐시된 모든 [PendingIntent]를 비운다. */
