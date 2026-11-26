@@ -114,6 +114,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             val state by viewModel.state.collectAsStateWithLifecycle()
             val settings by viewModel.settings.collectAsStateWithLifecycle()
+            // 삭제 작업이 DB 오류로 실패했을 때 사용자에게 토스트로 안내한다.
+            LaunchedEffect(Unit) {
+                viewModel.deleteErrors.collect {
+                    Toast.makeText(this@MainActivity, R.string.delete_failed, Toast.LENGTH_SHORT).show()
+                }
+            }
             // 설정 화면을 열었다가 돌아와도 알림 목록의 스크롤 위치를 유지하기 위한 SaveableStateHolder
             val historyStateHolder = rememberSaveableStateHolder()
             NotiCollectorTheme {
@@ -130,6 +136,7 @@ class MainActivity : ComponentActivity() {
                                 getCachedPicture = viewModel::getCachedPicture,
                                 loadAppIcon = viewModel::loadAppIcon,
                                 getCachedAppIcon = viewModel::getCachedAppIcon,
+                                deleteErrors = viewModel.deleteErrors,
                                 modifier = Modifier.padding(innerPadding)
                             )
                         }
@@ -226,6 +233,7 @@ private fun NotificationScreen(
     getCachedPicture: (Long) -> NotificationImagesUi?,
     loadAppIcon: suspend (String) -> Bitmap?,
     getCachedAppIcon: (String) -> Bitmap?,
+    deleteErrors: Flow<Long?>,
     modifier: Modifier = Modifier,
 ) {
     // 앱별 상세 화면에서 시스템 뒤로가기 버튼을 누르면 앱 목록으로 복귀한다.
@@ -266,6 +274,7 @@ private fun NotificationScreen(
             getCachedPicture = getCachedPicture,
             loadAppIcon = loadAppIcon,
             getCachedAppIcon = getCachedAppIcon,
+            deleteErrors = deleteErrors,
             listState = listState,
         )
         if (showScrollToTop) {
@@ -444,6 +453,7 @@ private fun NotificationList(
     getCachedPicture: (Long) -> NotificationImagesUi?,
     loadAppIcon: suspend (String) -> Bitmap?,
     getCachedAppIcon: (String) -> Bitmap?,
+    deleteErrors: Flow<Long?>,
     listState: LazyListState,
 ) {
     /** 로케일 변경 시에만 재생성해 모든 알림 카드에서 공유하는 날짜·시각 포맷터 */
@@ -530,6 +540,7 @@ private fun NotificationList(
                         getCachedPicture = getCachedPicture,
                         loadAppIcon = loadAppIcon,
                         getCachedAppIcon = getCachedAppIcon,
+                        deleteErrors = deleteErrors,
                         onClick = { onNotificationClick(notification) },
                         onDelete = { onIntent(NotificationHistoryIntent.NotificationDeleted(notification.id)) },
                         modifier = Modifier.animateItem(),
@@ -607,6 +618,7 @@ private fun SwipeToDismissNotificationCard(
     getCachedPicture: (Long) -> NotificationImagesUi?,
     loadAppIcon: suspend (String) -> Bitmap?,
     getCachedAppIcon: (String) -> Bitmap?,
+    deleteErrors: Flow<Long?>,
     onClick: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
@@ -615,6 +627,14 @@ private fun SwipeToDismissNotificationCard(
     LaunchedEffect(dismissState.currentValue) {
         if (dismissState.currentValue == SwipeToDismissBoxValue.StartToEnd) {
             onDelete()
+        }
+    }
+    // DB 삭제가 실패하면 밀려난 카드를 원래 위치로 되돌려 UI와 DB 상태를 일치시킨다.
+    LaunchedEffect(deleteErrors, notification.id) {
+        deleteErrors.collect { failedId ->
+            if (failedId == notification.id && dismissState.currentValue != SwipeToDismissBoxValue.Settled) {
+                dismissState.reset()
+            }
         }
     }
     SwipeToDismissBox(

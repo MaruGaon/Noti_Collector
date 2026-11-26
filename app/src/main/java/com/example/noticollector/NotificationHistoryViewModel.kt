@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteException
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.Log
 import androidx.collection.LruCache
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.ViewModel
@@ -22,8 +23,11 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -199,6 +203,12 @@ class NotificationHistoryViewModel @Inject constructor(
 
     /** 설정 저장 실패 에러 배너 표시 여부 */
     private val settingsSaveFailed = MutableStateFlow(false)
+
+    /** 삭제 실패 시 UI에 토스트 알림 및 스와이프 카드 원복을 전달하는 일회성 이벤트 스트림 */
+    private val _deleteErrors = MutableSharedFlow<Long?>(extraBufferCapacity = 8)
+
+    /** 삭제 실패 이벤트 Flow (개별 삭제 실패 시 해당 알림 ID, 전체·앱별 삭제 실패 시 `null`) */
+    val deleteErrors: SharedFlow<Long?> = _deleteErrors.asSharedFlow()
 
     /**
      * [request] 변화에 따라 DB에서 알림 목록 또는 앱 목록을 구독하는 내부 Flow.
@@ -421,21 +431,30 @@ class NotificationHistoryViewModel @Inject constructor(
                     history.deleteAllNotifications()
                     launchStore.clear()
                     imageCache.evictAll()
-                } catch (_: SQLiteException) {}
+                } catch (error: SQLiteException) {
+                    Log.e("NotificationHistory", "Failed to delete all notifications", error)
+                    _deleteErrors.tryEmit(null)
+                }
             }
             is NotificationHistoryIntent.NotificationDeleted -> viewModelScope.launch {
                 try {
                     history.deleteNotification(intent.id)
                     launchStore.remove(intent.id)
                     imageCache.remove(intent.id)
-                } catch (_: SQLiteException) {}
+                } catch (error: SQLiteException) {
+                    Log.e("NotificationHistory", "Failed to delete notification ${intent.id}", error)
+                    _deleteErrors.tryEmit(intent.id)
+                }
             }
             is NotificationHistoryIntent.DeleteAppConfirmed -> viewModelScope.launch {
                 try {
                     history.deleteNotificationsByPackage(intent.packageName)
                     launchStore.removeByPackage(intent.packageName)
                     imageCache.evictAll()
-                } catch (_: SQLiteException) {}
+                } catch (error: SQLiteException) {
+                    Log.e("NotificationHistory", "Failed to delete notifications for ${intent.packageName}", error)
+                    _deleteErrors.tryEmit(null)
+                }
             }
         }
     }
