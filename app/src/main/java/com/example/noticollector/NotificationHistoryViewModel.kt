@@ -124,7 +124,7 @@ private data class HistoryPage(
 class NotificationHistoryViewModel @Inject constructor(
     private val history: NotificationHistory,
     private val launchStore: NotificationLaunchStore,
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
 ) : ViewModel() {
     private val request = MutableStateFlow(HistoryRequest())
     private val access = MutableStateFlow(false)

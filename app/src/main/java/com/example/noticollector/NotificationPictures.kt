@@ -23,7 +23,25 @@ private const val MAX_LARGE_ICON_EDGE = 192
 internal data class NotificationImages(
     val picture: ByteArray? = null,
     val largeIcon: ByteArray? = null,
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (javaClass != other?.javaClass) return false
+
+        other as NotificationImages
+
+        if (!picture.contentEquals(other.picture)) return false
+        if (!largeIcon.contentEquals(other.largeIcon)) return false
+
+        return true
+    }
+
+    override fun hashCode(): Int {
+        var result = picture?.contentHashCode() ?: 0
+        result = 31 * result + (largeIcon?.contentHashCode() ?: 0)
+        return result
+    }
+}
 
 internal fun readNotificationImages(context: Context, notification: Notification): NotificationImages? {
     val picture = readNotificationPicture(context, notification)
