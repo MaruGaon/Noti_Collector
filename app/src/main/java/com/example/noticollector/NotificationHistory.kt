@@ -13,6 +13,9 @@ import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
+/** 같은 앱에서 동일한 제목·본문이 이 시간(ms) 이내에 다시 도착하면 중복 알림으로 간주한다. */
+private const val DUPLICATE_WINDOW_MS = 60_000L
+
 /**
  * UI와 DAO 간에 앱 식별 정보를 전달하기 위한 경량 모델.
  *
@@ -157,6 +160,33 @@ abstract class NotificationHistory {
     ): Long?
 
     /**
+     * 같은 앱에서 [minPostedAt]~[maxPostedAt] 범위 내에 동일한 제목·본문으로 저장된
+     * 가장 최근 알림 ID를 조회한다. (`notifications_by_app_and_time` 인덱스 활용)
+     */
+    @Query(
+        """
+        SELECT id FROM notifications
+        WHERE package_name = :packageName
+          AND posted_at BETWEEN :minPostedAt AND :maxPostedAt
+          AND title = :title
+          AND body = :body
+        ORDER BY posted_at DESC, id DESC
+        LIMIT 1
+        """
+    )
+    protected abstract suspend fun findRecentDuplicate(
+        packageName: String,
+        minPostedAt: Long,
+        maxPostedAt: Long,
+        title: String,
+        body: String,
+    ): Long?
+
+    /** 지정한 알림 ID에 이미 저장된 이미지가 있는지 확인한다. */
+    @Query("SELECT EXISTS(SELECT 1 FROM notification_pictures WHERE notification_id = :notificationId)")
+    protected abstract suspend fun hasPicture(notificationId: Long): Boolean
+
+    /**
      * 지정한 알림의 이미지를 저장한다.
      * 해당 앱의 수집 규칙이 여전히 활성화되어 있고 `enabled_since` 조건을 만족할 때만 삽입한다.
      */
@@ -238,10 +268,30 @@ abstract class NotificationHistory {
         val record = notification()
         if (picture == null && largeIcon == null && record.title.isBlank() && record.body.isBlank()) return null
 
-        val id = save(record)
-        val notificationId = if (id != -1L) id else findWithoutPicture(
-            record.notificationKey, record.postedAt, record.title, record.body
-        ) ?: return null
+        // 텍스트가 있는 알림은 같은 앱에서 60초 이내에 동일한 제목·본문이 이미 저장되어 있으면 중복으로 간주한다.
+        val recentDuplicateId = if (record.title.isNotBlank() || record.body.isNotBlank()) {
+            findRecentDuplicate(
+                packageName = record.packageName,
+                minPostedAt = record.postedAt - DUPLICATE_WINDOW_MS,
+                maxPostedAt = record.postedAt + DUPLICATE_WINDOW_MS,
+                title = record.title,
+                body = record.body,
+            )
+        } else {
+            null
+        }
+
+        val notificationId = if (recentDuplicateId != null) {
+            // 중복 알림이라도 기존 레코드에 이미지가 아직 없다면 이미지 보충 및 최신 PendingIntent 갱신을 허용한다.
+            if (hasPicture(recentDuplicateId)) return null
+            recentDuplicateId
+        } else {
+            val id = save(record)
+            if (id != -1L) id else findWithoutPicture(
+                record.notificationKey, record.postedAt, record.title, record.body
+            ) ?: return null
+        }
+
         if (picture != null || largeIcon != null) savePicture(notificationId, picture, largeIcon)
         return notificationId
     }

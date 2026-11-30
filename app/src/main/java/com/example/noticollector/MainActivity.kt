@@ -22,25 +22,31 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -71,6 +77,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -108,9 +115,20 @@ class MainActivity : ComponentActivity() {
     /** 알림 목록, 검색, 설정 상태를 관리하는 ViewModel */
     private val viewModel: NotificationHistoryViewModel by viewModels()
 
+    /** 현재 알림 접근 권한 허용 여부 (초기 프레임 깜빡임 방지를 위해 Activity에서 즉시 초기화) */
+    private var hasAccess by mutableStateOf(false)
+
+    /** 권한 안내 화면에서 시스템 설정으로 이동한 뒤 복귀 결과를 기다리는지 여부 */
+    private var awaitingAccessResult = false
+
+    /** 설정에서 필수 권한을 허용하지 않고 복귀했을 때 표시하는 안내 다이얼로그 상태 */
+    private var showAccessRequiredDialog by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        hasAccess = hasNotificationAccess()
+        viewModel.dispatch(NotificationHistoryIntent.AccessChecked(hasAccess))
         setContent {
             val state by viewModel.state.collectAsStateWithLifecycle()
             val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -125,46 +143,75 @@ class MainActivity : ComponentActivity() {
             NotiCollectorTheme {
                 Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
                     val settingsState = settings
-                    if (settingsState == null) {
-                        historyStateHolder.SaveableStateProvider("history") {
-                            NotificationScreen(
-                                state = state,
-                                onIntent = viewModel::dispatch,
-                                openSettings = ::openNotificationSettings,
-                                openNotification = ::openNotification,
-                                observePicture = viewModel::observePicture,
-                                getCachedPicture = viewModel::getCachedPicture,
-                                loadAppIcon = viewModel::loadAppIcon,
-                                getCachedAppIcon = viewModel::getCachedAppIcon,
-                                deleteErrors = viewModel.deleteErrors,
+                    when {
+                        !hasAccess -> {
+                            NotificationPermissionScreen(
+                                onConfirm = {
+                                    awaitingAccessResult = true
+                                    openNotificationSettings()
+                                },
                                 modifier = Modifier.padding(innerPadding)
                             )
                         }
-                    } else {
-                        NotificationSettingsScreen(
-                            state = settingsState,
-                            onIntent = viewModel::dispatch,
-                            loadAppIcon = viewModel::loadAppIcon,
-                            getCachedAppIcon = viewModel::getCachedAppIcon,
-                            modifier = Modifier.padding(innerPadding)
-                        )
+                        settingsState == null -> {
+                            historyStateHolder.SaveableStateProvider("history") {
+                                NotificationScreen(
+                                    state = state,
+                                    onIntent = viewModel::dispatch,
+                                    openSettings = ::openNotificationSettings,
+                                    openNotification = ::openNotification,
+                                    observePicture = viewModel::observePicture,
+                                    getCachedPicture = viewModel::getCachedPicture,
+                                    loadAppIcon = viewModel::loadAppIcon,
+                                    getCachedAppIcon = viewModel::getCachedAppIcon,
+                                    deleteErrors = viewModel.deleteErrors,
+                                    modifier = Modifier.padding(innerPadding)
+                                )
+                            }
+                        }
+                        else -> {
+                            NotificationSettingsScreen(
+                                state = settingsState,
+                                onIntent = viewModel::dispatch,
+                                loadAppIcon = viewModel::loadAppIcon,
+                                getCachedAppIcon = viewModel::getCachedAppIcon,
+                                modifier = Modifier.padding(innerPadding)
+                            )
+                        }
                     }
+                }
+                if (showAccessRequiredDialog && !hasAccess) {
+                    AccessRequiredDialog(
+                        onDismiss = {
+                            showAccessRequiredDialog = false
+                            finish()
+                        }
+                    )
                 }
             }
         }
     }
 
     /**
-     * 화면에 복귀할 때마다 시스템의 '알림 접근' 권한 허용 여부를 다시 검사해 UI 배너에 반영한다.
+     * 화면에 복귀할 때마다 시스템의 '알림 접근' 권한 허용 여부를 다시 검사한다.
+     * 권한 안내 화면에서 설정으로 이동했다가 미허용 상태로 돌아온 경우 필수 권한 안내 다이얼로그를 띄운다.
      */
     override fun onResume() {
         super.onResume()
-        viewModel.dispatch(
-            NotificationHistoryIntent.AccessChecked(
-                packageName in NotificationManagerCompat.getEnabledListenerPackages(this)
-            )
-        )
+        val granted = hasNotificationAccess()
+        hasAccess = granted
+        viewModel.dispatch(NotificationHistoryIntent.AccessChecked(granted))
+        if (awaitingAccessResult) {
+            awaitingAccessResult = false
+            if (!granted) {
+                showAccessRequiredDialog = true
+            }
+        }
     }
+
+    /** 현재 이 앱에 시스템 '알림 접근' 권한이 허용되어 있는지 반환한다. */
+    private fun hasNotificationAccess(): Boolean =
+        packageName in NotificationManagerCompat.getEnabledListenerPackages(this)
 
     /** 안드로이드 시스템의 '알림 접근' 설정 화면으로 이동한다. */
     private fun openNotificationSettings() {
@@ -311,6 +358,104 @@ private fun NotificationScreen(
             onDismiss = { confirmDeleteApp = null },
         )
     }
+}
+
+/**
+ * 앱 시작 시 '알림 접근' 권한이 없을 때 표시하는 전체 화면 권한 안내 페이지.
+ * 필수 접근 권한의 목적을 안내하고, 하단 '확인' 버튼으로 시스템 알림 접근 설정 화면으로 이동한다.
+ */
+@Composable
+internal fun NotificationPermissionScreen(
+    onConfirm: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 32.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.permission_guide_title),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = stringResource(R.string.permission_guide_subtitle),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(32.dp))
+            Text(
+                text = stringResource(R.string.permission_required_section),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Text(
+                    text = stringResource(R.string.permission_notification_label),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.width(88.dp),
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    text = stringResource(R.string.permission_notification_description),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Spacer(modifier = Modifier.height(24.dp))
+            HorizontalDivider()
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = stringResource(R.string.permission_privacy_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Button(
+            onClick = onConfirm,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp),
+            shape = RectangleShape,
+        ) {
+            Text(
+                text = stringResource(R.string.permission_confirm),
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
+    }
+}
+
+/**
+ * 시스템 설정에서 필수 권한('알림 접근')을 허용하지 않고 복귀했을 때 표시하는 안내 다이얼로그.
+ * 확인을 누르면 앱을 종료한다.
+ */
+@Composable
+internal fun AccessRequiredDialog(
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.permission_required_dialog_title)) },
+        text = { Text(stringResource(R.string.permission_required_dialog_message)) },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.permission_confirm))
+            }
+        }
+    )
 }
 
 /**
