@@ -42,9 +42,9 @@ class NotificationHistoryTest {
         database.close()
     }
 
-    /** TC-09: 같은 앱에서 60초 이내에 동일한 제목·본문이 재전송되면 1건만 유지된다. */
+    /** TC-30: 같은 앱에서 60초 이내에 동일한 제목·본문이 재전송되면 1건만 유지된다. */
     @Test
-    fun tc09_capture_ignoresDuplicateWithin60Seconds() = runTest {
+    fun tc30_capture_ignoresDuplicateWithin60Seconds() = runTest {
         val baseTime = 1_700_000_000_000L
 
         val firstId = history.capture(testApp, baseTime) {
@@ -78,9 +78,9 @@ class NotificationHistoryTest {
         assertEquals(firstId, saved.first().id)
     }
 
-    /** TC-10: 60초가 지난 뒤 같은 내용의 알림이 오면 별도 알림으로 저장된다. */
+    /** TC-31: 60초가 지난 뒤 같은 내용의 알림이 오면 별도 알림으로 저장된다. */
     @Test
-    fun tc10_capture_allowsSameNotificationAfter60Seconds() = runTest {
+    fun tc31_capture_allowsSameNotificationAfter60Seconds() = runTest {
         val baseTime = 1_700_000_000_000L
 
         history.capture(testApp, baseTime) {
@@ -110,9 +110,9 @@ class NotificationHistoryTest {
         assertEquals(2, saved.size)
     }
 
-    /** TC-11: 중복 알림 수신 시 기존 알림에 이미지가 없으면 보충하고, 이미 있으면 무시한다. */
+    /** TC-33, TC-34: 중복 알림 수신 시 기존 알림에 이미지가 없으면 보충하고, 이미 있으면 무시한다. */
     @Test
-    fun tc11_capture_attachesPictureToDuplicateWhenMissing_thenIgnoresFurtherDuplicates() = runTest {
+    fun tc33_tc34_capture_attachesPictureToDuplicateWhenMissing_thenIgnoresFurtherDuplicates() = runTest {
         val baseTime = 1_700_000_000_000L
         val fakeWebp = byteArrayOf(1, 2, 3, 4)
 
@@ -161,9 +161,9 @@ class NotificationHistoryTest {
         assertEquals(1, history.observeRecent(null, "", 10).first().size)
     }
 
-    /** TC-18: 패키지 필터 및 제목·본문 키워드 검색이 정확히 동작한다. */
+    /** TC-45, TC-46, TC-49: 패키지 필터 및 제목·본문 키워드 검색이 정확히 동작한다. */
     @Test
-    fun tc18_observeRecent_filtersByPackageAndQuery() = runTest {
+    fun tc45_tc46_tc49_observeRecent_filtersByPackageAndQuery() = runTest {
         val otherApp = NotificationApp("com.example.mail", "메일 앱")
         val now = 1_700_000_000_000L
 
@@ -197,9 +197,9 @@ class NotificationHistoryTest {
         assertEquals(otherApp.packageName, byQuery.first().packageName)
     }
 
-    /** TC-24: 개별 알림 삭제 시 해당 알림과 연결된 이미지가 함께 삭제된다. */
+    /** TC-57: 개별 알림 삭제 시 해당 알림과 연결된 이미지가 함께 삭제된다. */
     @Test
-    fun tc24_deleteNotification_removesSingleRowAndPicture() = runTest {
+    fun tc57_deleteNotification_removesSingleRowAndPicture() = runTest {
         val now = 1_700_000_000_000L
         val firstId = history.capture(testApp, now, picture = byteArrayOf(1, 2, 3)) {
             SavedNotification(
@@ -230,9 +230,9 @@ class NotificationHistoryTest {
         assertNull(history.observePicture(firstId).first())
     }
 
-    /** TC-25: 앱별 전체 삭제 시 선택한 앱의 알림만 삭제되고 다른 앱의 알림은 유지된다. */
+    /** TC-61: 앱별 전체 삭제 시 선택한 앱의 알림만 삭제되고 다른 앱의 알림은 유지된다. */
     @Test
-    fun tc25_deleteNotificationsByPackage_removesOnlyTargetApp() = runTest {
+    fun tc61_deleteNotificationsByPackage_removesOnlyTargetApp() = runTest {
         val otherApp = NotificationApp("com.example.mail", "메일 앱")
         val now = 1_700_000_000_000L
 
@@ -264,9 +264,9 @@ class NotificationHistoryTest {
         assertEquals(otherApp.packageName, remaining.first().packageName)
     }
 
-    /** TC-26: 전체 삭제 시 저장된 모든 알림이 제거된다. */
+    /** TC-62: 전체 삭제 시 저장된 모든 알림이 제거된다. */
     @Test
-    fun tc26_deleteAllNotifications_clearsAllRows() = runTest {
+    fun tc62_deleteAllNotifications_clearsAllRows() = runTest {
         val now = 1_700_000_000_000L
         history.capture(testApp, now) {
             SavedNotification(
@@ -294,9 +294,9 @@ class NotificationHistoryTest {
         assertEquals(0, history.observeRecent(null, "", 10).first().size)
     }
 
-    /** TC-27, TC-28: 앱 수집 OFF 시 차단되고, 다시 ON 후에는 enabledSince 이후 알림만 저장된다. */
+    /** TC-68, TC-69: 앱 수집 OFF 시 차단되고, 다시 ON 후에는 enabledSince 이후 알림만 저장된다. */
     @Test
-    fun tc27_tc28_capture_respectsCollectionEnabledAndEnabledSince() = runTest {
+    fun tc68_tc69_capture_respectsCollectionEnabledAndEnabledSince() = runTest {
         // 수집 비활성화 시 알림은 저장되지 않아야 한다.
         history.setCollectionEnabled(testApp, enabled = false)
         val ignoredId = history.capture(testApp, System.currentTimeMillis()) {

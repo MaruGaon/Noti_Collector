@@ -44,9 +44,9 @@ class NotificationPermissionUiTest {
         assertTrue(confirmed)
     }
 
-    /** TC-04: 권한 미허용 복귀 시 서비스 이용 알림 다이얼로그가 표시되고 확인 클릭 시 종료 콜백이 호출된다. */
+    /** TC-06, TC-07: 권한 미허용 복귀 시 서비스 이용 알림 다이얼로그가 표시되고 확인 클릭 시 종료 콜백이 호출된다. */
     @Test
-    fun tc04_accessRequiredDialog_displaysMessageAndTriggersDismiss() {
+    fun tc06_tc07_accessRequiredDialog_displaysMessageAndTriggersDismiss() {
         var dismissed = false
         composeRule.setContent {
             NotiCollectorTheme {
