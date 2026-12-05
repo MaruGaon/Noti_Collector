@@ -14,9 +14,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -79,8 +81,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -93,14 +97,17 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.example.noticollector.ui.theme.NotiCollectorTheme
 import dagger.hilt.android.AndroidEntryPoint
 import java.text.DateFormat
 import java.util.Date
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 앱의 단일 진입점 Activity.
@@ -180,6 +187,7 @@ class MainActivity : ComponentActivity() {
                                     loadAppIcon = viewModel::loadAppIcon,
                                     getCachedAppIcon = viewModel::getCachedAppIcon,
                                     deleteErrors = viewModel.deleteErrors,
+                                    onImageLongClick = ::saveNotificationImage,
                                     modifier = Modifier.padding(innerPadding)
                                 )
                             }
@@ -267,6 +275,20 @@ class MainActivity : ComponentActivity() {
         }
         Toast.makeText(this, R.string.cannot_open_notification_app, Toast.LENGTH_SHORT).show()
     }
+
+    /**
+     * 알림 카드의 이미지를 길게 눌렀을 때 IO 스레드에서 기기 갤러리(`Pictures/NotiCollector`)로 저장하고
+     * 결과를 토스트로 안내한다.
+     */
+    private fun saveNotificationImage(bitmap: Bitmap) {
+        lifecycleScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                saveBitmapToGallery(applicationContext, bitmap)
+            }
+            val messageRes = if (saved) R.string.image_saved else R.string.image_save_failed
+            Toast.makeText(this@MainActivity, messageRes, Toast.LENGTH_SHORT).show()
+        }
+    }
 }
 
 /**
@@ -287,6 +309,7 @@ private fun NotificationScreen(
     loadAppIcon: suspend (String) -> Bitmap?,
     getCachedAppIcon: (String) -> Bitmap?,
     deleteErrors: Flow<Long?>,
+    onImageLongClick: (Bitmap) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // 앱별 상세 화면에서 시스템 뒤로가기 버튼을 누르면 앱 목록으로 복귀한다.
@@ -328,6 +351,7 @@ private fun NotificationScreen(
             loadAppIcon = loadAppIcon,
             getCachedAppIcon = getCachedAppIcon,
             deleteErrors = deleteErrors,
+            onImageLongClick = onImageLongClick,
             listState = listState,
         )
         if (showScrollToTop) {
@@ -605,6 +629,7 @@ private fun NotificationList(
     loadAppIcon: suspend (String) -> Bitmap?,
     getCachedAppIcon: (String) -> Bitmap?,
     deleteErrors: Flow<Long?>,
+    onImageLongClick: (Bitmap) -> Unit,
     listState: LazyListState,
 ) {
     /** 로케일 변경 시에만 재생성해 모든 알림 카드에서 공유하는 날짜·시각 포맷터 */
@@ -693,6 +718,7 @@ private fun NotificationList(
                         getCachedAppIcon = getCachedAppIcon,
                         deleteErrors = deleteErrors,
                         onClick = { onNotificationClick(notification) },
+                        onImageLongClick = onImageLongClick,
                         onDelete = { onIntent(NotificationHistoryIntent.NotificationDeleted(notification.id)) },
                         modifier = Modifier.animateItem(),
                     )
@@ -771,6 +797,7 @@ private fun SwipeToDismissNotificationCard(
     getCachedAppIcon: (String) -> Bitmap?,
     deleteErrors: Flow<Long?>,
     onClick: () -> Unit,
+    onImageLongClick: (Bitmap) -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -815,14 +842,25 @@ private fun SwipeToDismissNotificationCard(
             }
         }
     ) {
-        NotificationCard(notification, dateFormat, observePicture, getCachedPicture, loadAppIcon, getCachedAppIcon, onClick)
+        NotificationCard(
+            notification = notification,
+            dateFormat = dateFormat,
+            observePicture = observePicture,
+            getCachedPicture = getCachedPicture,
+            loadAppIcon = loadAppIcon,
+            getCachedAppIcon = getCachedAppIcon,
+            onClick = onClick,
+            onImageLongClick = onImageLongClick,
+        )
     }
 }
 
 /**
  * 단일 알림의 앱 아이콘, 앱 이름, 수신 시각, 제목, 본문, 우측 Large Icon, 하단 첨부 이미지를 표시하는 카드.
- * 이미지 캐시([getCachedPicture])를 초기값으로 사용해 스크롤 재진입 시 깜빡임 없이 렌더링한다.
+ * 이미지 캐시([getCachedPicture])를 초기값으로 사용해 스크롤 재진입 시 깜빡임 없이 렌더링하며,
+ * 이미지를 길게 누르면 [onImageLongClick]을 호출해 기기 갤러리에 바로 저장한다.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun NotificationCard(
     notification: SavedNotification,
@@ -832,7 +870,9 @@ private fun NotificationCard(
     loadAppIcon: suspend (String) -> Bitmap?,
     getCachedAppIcon: (String) -> Bitmap?,
     onClick: () -> Unit,
+    onImageLongClick: (Bitmap) -> Unit,
 ) {
+    val haptic = LocalHapticFeedback.current
     val initialImages = remember(notification.id, getCachedPicture) {
         getCachedPicture(notification.id) ?: NotificationImagesUi()
     }
@@ -904,7 +944,14 @@ private fun NotificationCard(
                             contentDescription = stringResource(R.string.notification_large_icon),
                             modifier = Modifier
                                 .size(48.dp)
-                                .clip(RoundedCornerShape(12.dp)),
+                                .clip(RoundedCornerShape(12.dp))
+                                .combinedClickable(
+                                    onClick = onClick,
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onImageLongClick(iconBitmap)
+                                    }
+                                ),
                             contentScale = ContentScale.Crop
                         )
                     }
@@ -914,7 +961,17 @@ private fun NotificationCard(
                 Image(
                     bitmap = remember(bitmap) { bitmap.asImageBitmap() },
                     contentDescription = stringResource(R.string.notification_picture),
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 280.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .combinedClickable(
+                            onClick = onClick,
+                            onLongClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onImageLongClick(bitmap)
+                            }
+                        ),
                     contentScale = ContentScale.Fit
                 )
             }

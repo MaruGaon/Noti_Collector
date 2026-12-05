@@ -2,6 +2,7 @@ package com.example.noticollector
 
 import android.app.Notification
 import android.content.ContentResolver
+import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -9,16 +10,21 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.graphics.scale
 import androidx.core.os.BundleCompat
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /** 알림 첨부 큰 이미지(BigPicture / 메시지 이미지)의 최대 가로·세로 변 길이(px) */
-private const val MAX_PICTURE_EDGE = 768
+private const val MAX_PICTURE_EDGE = 1920
 
 /** 알림 우측 썸네일(Large Icon)의 최대 가로·세로 변 길이(px) */
 private const val MAX_LARGE_ICON_EDGE = 192
@@ -183,4 +189,54 @@ private fun pictureDimensions(width: Int, height: Int, maxEdge: Int): Pair<Int, 
     val scale = if (longestEdge > maxEdge) maxEdge.toFloat() / longestEdge else 1f
     return (width * scale).roundToInt().coerceAtLeast(1) to
         (height * scale).roundToInt().coerceAtLeast(1)
+}
+
+/**
+ * 디코딩된 알림 이미지 [Bitmap]을 기기 갤러리(`Pictures/NotiCollector`)에 PNG 파일로 저장한다.
+ * Android 10(API 29) 이상에서는 별도 저장소 권한 없이 `MediaStore`의 `IS_PENDING` 흐름으로 안전하게 저장한다.
+ *
+ * @return 저장에 성공하면 `true`, 권한·I/O 오류 등으로 실패하면 `false`
+ */
+internal fun saveBitmapToGallery(context: Context, bitmap: Bitmap): Boolean {
+    val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+    val fileName = "NotiCollector_$timestamp.png"
+    val resolver = context.contentResolver
+    val values = ContentValues().apply {
+        put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+        put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/NotiCollector")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+    }
+    val uri = try {
+        resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+    } catch (_: SecurityException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    } ?: return false
+
+    return try {
+        val compressed = resolver.openOutputStream(uri)?.use { stream ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+        } == true
+        if (!compressed) {
+            resolver.delete(uri, null, null)
+            return false
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val completed = ContentValues().apply {
+                put(MediaStore.Images.Media.IS_PENDING, 0)
+            }
+            resolver.update(uri, completed, null, null)
+        }
+        true
+    } catch (_: IOException) {
+        resolver.delete(uri, null, null)
+        false
+    } catch (_: SecurityException) {
+        resolver.delete(uri, null, null)
+        false
+    }
 }
