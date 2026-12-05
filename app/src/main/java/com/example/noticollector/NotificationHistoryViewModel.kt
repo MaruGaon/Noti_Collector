@@ -27,7 +27,9 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -54,6 +56,14 @@ enum class NotificationDisplayMode {
     ALL,
     /** 앱별 목록을 먼저 보여주고 선택한 앱의 알림만 모아 표시 */
     BY_APP,
+}
+
+/** 옵션(설정) 화면의 현재 단계 */
+enum class SettingsDestination {
+    /** 옵션 메인 메뉴 화면 */
+    MENU,
+    /** 알림을 저장할 앱 목록 설정 화면 */
+    COLLECTION_APPS,
 }
 
 /**
@@ -125,10 +135,14 @@ sealed interface NotificationHistoryIntent {
     data class CollectionChanged(val app: NotificationApp, val enabled: Boolean) : NotificationHistoryIntent
     /** 앱 상세 화면에서 앱 목록으로 뒤로 돌아갈 때 */
     data object AppClosed : NotificationHistoryIntent
-    /** 알림 수집 설정 화면을 열 때 */
+    /** 옵션 메인 화면을 열 때 */
     data object SettingsOpened : NotificationHistoryIntent
-    /** 알림 수집 설정 화면을 닫을 때 */
+    /** 옵션 메인 화면을 닫고 알림 기록 화면으로 돌아갈 때 */
     data object SettingsClosed : NotificationHistoryIntent
+    /** 옵션 화면에서 '알림 저장 앱 관리' 화면으로 이동할 때 */
+    data object CollectionSettingsOpened : NotificationHistoryIntent
+    /** '알림 저장 앱 관리' 화면에서 옵션 메인 화면으로 돌아갈 때 */
+    data object CollectionSettingsClosed : NotificationHistoryIntent
     /** 목록 최하단에 도달해 다음 페이지([PAGE_SIZE])를 추가 로드할 때 */
     data object LoadMore : NotificationHistoryIntent
     /** '전체 삭제' 확인 다이얼로그에서 삭제를 확정했을 때 */
@@ -198,8 +212,11 @@ class NotificationHistoryViewModel @Inject constructor(
     /** 시스템 알림 접근 권한 허용 여부 */
     private val access = MutableStateFlow(false)
 
-    /** 알림 수집 설정 화면 표시 여부 */
-    private val settingsOpen = MutableStateFlow(false)
+    /** 현재 열려 있는 옵션 화면 단계 (`null`이면 메인 알림 기록 화면) */
+    private val _settingsDestination = MutableStateFlow<SettingsDestination?>(null)
+
+    /** UI가 구독하는 옵션 화면 단계 StateFlow */
+    val settingsDestination: StateFlow<SettingsDestination?> = _settingsDestination.asStateFlow()
 
     /** 설정 저장 실패 에러 배너 표시 여부 */
     private val settingsSaveFailed = MutableStateFlow(false)
@@ -263,12 +280,12 @@ class NotificationHistoryViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NotificationHistoryState())
 
     /**
-     * 알림 수집 설정 화면의 StateFlow.
-     * 설정 화면이 닫혀 있으면 `null`을 방출하고, 열리면 DB 수집 규칙과 기기에 설치된 런처 앱 목록을
-     * 병합·로케일 정렬([Collator])하여 [NotificationSettingsState]를 방출한다.
+     * 알림 수집 앱 관리 화면의 StateFlow.
+     * [SettingsDestination.COLLECTION_APPS] 화면이 열려 있을 때만 DB 수집 규칙과 설치된 런처 앱 목록을
+     * 병합·로케일 정렬([Collator])하여 방출하고, 그 외에는 `null`을 방출한다.
      */
-    val settings = settingsOpen.flatMapLatest { open ->
-        if (open) {
+    val settings = _settingsDestination.flatMapLatest { destination ->
+        if (destination == SettingsDestination.COLLECTION_APPS) {
             combine(history.observeCollectionRules(), launcherApps(), settingsSaveFailed) {
                     savedRules, installedApps, saveFailed ->
                 val rules = savedRules.associateBy { it.packageName }.toMutableMap()
@@ -413,10 +430,18 @@ class NotificationHistoryViewModel @Inject constructor(
                 it.copy(selectedApp = null, searchText = "", limit = PAGE_SIZE)
             }
             NotificationHistoryIntent.SettingsOpened -> {
-                settingsSaveFailed.value = false
-                settingsOpen.value = true
+                _settingsDestination.value = SettingsDestination.MENU
             }
-            NotificationHistoryIntent.SettingsClosed -> settingsOpen.value = false
+            NotificationHistoryIntent.SettingsClosed -> {
+                _settingsDestination.value = null
+            }
+            NotificationHistoryIntent.CollectionSettingsOpened -> {
+                settingsSaveFailed.value = false
+                _settingsDestination.value = SettingsDestination.COLLECTION_APPS
+            }
+            NotificationHistoryIntent.CollectionSettingsClosed -> {
+                _settingsDestination.value = SettingsDestination.MENU
+            }
             is NotificationHistoryIntent.CollectionChanged -> viewModelScope.launch {
                 try {
                     history.setCollectionEnabled(intent.app, intent.enabled)

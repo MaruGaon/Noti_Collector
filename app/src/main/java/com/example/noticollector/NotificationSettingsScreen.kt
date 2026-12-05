@@ -2,6 +2,7 @@ package com.example.noticollector
 
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,15 +14,19 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,17 +34,22 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /**
- * 설치된 앱 및 알림 이력이 있는 앱별로 알림 수집 ON/OFF 여부를 설정하는 화면.
+ * 설치된 앱 및 알림 이력이 있는 앱별로 알림 수집 ON/OFF 여부를 설정하는 삼성 One UI 스타일 화면.
  *
- * - 상단 검색창으로 앱 이름 또는 패키지명을 실시간 필터링할 수 있다.
- * - 각 행 전체에 [toggleable]을 적용해 스위치 외 영역을 탭해도 수집 상태를 전환할 수 있다.
+ * - 상단 캡슐형 검색창으로 앱 이름 또는 패키지명을 실시간 필터링할 수 있다.
+ * - 앱 목록을 One UI 스타일의 둥근 카드 형태로 렌더링하며, 각 행 전체에 [toggleable]을 적용한다.
  * - [imePadding]과 [rememberSaveable]을 적용해 키보드 표시 및 화면 회전 시에도 쾌적하게 동작한다.
  *
  * @param state 앱 목록과 저장 실패 여부를 담은 설정 화면 UI 상태
@@ -56,36 +66,70 @@ fun NotificationSettingsScreen(
     modifier: Modifier = Modifier,
     getCachedAppIcon: (String) -> Bitmap? = { null },
 ) {
-    /** 뒤로가기 버튼 및 시스템 백 제스처에서 공통 사용하는 설정 화면 종료 콜백 */
-    val close = { onIntent(NotificationHistoryIntent.SettingsClosed) }
+    /** 뒤로가기 버튼 및 시스템 백 제스처에서 공통 사용하는 옵션 메인 화면 복귀 콜백 */
+    val close = { onIntent(NotificationHistoryIntent.CollectionSettingsClosed) }
     /** 앱 목록 필터링용 검색어 (화면 회전 등 구성 변경 시에도 유지됨) */
     var searchQuery by rememberSaveable { mutableStateOf("") }
     BackHandler(onBack = close)
-    Column(modifier.fillMaxSize().imePadding()) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(oneUiSettingsBackground())
+            .imePadding()
+    ) {
+        // 상단 뒤로가기 + 화면 제목 바
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            TextButton(onClick = close) { Text(stringResource(R.string.settings_back)) }
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                singleLine = true,
-                placeholder = { Text(stringResource(R.string.search_settings_apps_hint)) },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                modifier = Modifier.weight(1f)
+            IconButton(onClick = close) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_arrow_back),
+                    contentDescription = stringResource(R.string.settings_back),
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Text(
+                text = stringResource(R.string.options_collection_apps_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() }
             )
         }
+        // One UI 스타일의 테두리 없는 캡슐형 검색창
+        TextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            singleLine = true,
+            placeholder = { Text(stringResource(R.string.search_settings_apps_hint)) },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            shape = RoundedCornerShape(28.dp),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = oneUiSettingsCardColor(),
+                unfocusedContainerColor = oneUiSettingsCardColor(),
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+                disabledIndicatorColor = Color.Transparent,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+        )
         Text(
             stringResource(R.string.collection_settings_description),
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         if (state.saveFailed) {
             Text(
                 stringResource(R.string.collection_settings_save_failed),
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
                 color = MaterialTheme.colorScheme.error
             )
         }
@@ -114,39 +158,70 @@ fun NotificationSettingsScreen(
                         R.string.collection_settings_empty
                     }
                 ),
-                modifier = Modifier.padding(16.dp)
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)
             )
-            else -> LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
-                items(filteredApps, key = { it.packageName }) { app ->
+            else -> LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp)
+            ) {
+                itemsIndexed(filteredApps, key = { _, app -> app.packageName }) { index, app ->
+                    val isFirst = index == 0
+                    val isLast = index == filteredApps.lastIndex
+                    val itemShape = when {
+                        isFirst && isLast -> OneUiCardShape
+                        isFirst -> RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+                        isLast -> RoundedCornerShape(bottomStart = 26.dp, bottomEnd = 26.dp)
+                        else -> RoundedCornerShape(0.dp)
+                    }
                     val notificationApp = NotificationApp(app.packageName, app.appName)
-                    Row(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                            .toggleable(value = app.enabled, role = Role.Switch) { enabled ->
-                                onIntent(
-                                    NotificationHistoryIntent.CollectionChanged(
-                                        notificationApp, enabled
-                                    )
-                                )
-                            }
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        shape = itemShape,
+                        color = oneUiSettingsCardColor(),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        NotificationAppIcon(notificationApp, loadAppIcon, getCachedAppIcon)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(app.appName, style = MaterialTheme.typography.bodyLarge)
-                            if (app.appName != app.packageName) {
-                                Text(
-                                    app.packageName,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 64.dp)
+                                    .toggleable(value = app.enabled, role = Role.Switch) { enabled ->
+                                        onIntent(
+                                            NotificationHistoryIntent.CollectionChanged(
+                                                notificationApp, enabled
+                                            )
+                                        )
+                                    }
+                                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                NotificationAppIcon(notificationApp, loadAppIcon, getCachedAppIcon)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        app.appName,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (app.appName != app.packageName) {
+                                        Text(
+                                            app.packageName,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                // 행 전체가 toggleable로 클릭을 처리하므로 Switch 자체 콜백은 null로 둔다.
+                                Switch(checked = app.enabled, onCheckedChange = null)
+                            }
+                            if (!isLast) {
+                                OneUiSettingsDivider()
                             }
                         }
-                        // 행 전체가 toggleable로 클릭을 처리하므로 Switch 자체 콜백은 null로 둔다.
-                        Switch(checked = app.enabled, onCheckedChange = null)
                     }
                 }
             }

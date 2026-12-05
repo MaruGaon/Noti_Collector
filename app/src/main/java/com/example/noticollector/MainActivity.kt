@@ -131,6 +131,7 @@ class MainActivity : ComponentActivity() {
         viewModel.dispatch(NotificationHistoryIntent.AccessChecked(hasAccess))
         setContent {
             val state by viewModel.state.collectAsStateWithLifecycle()
+            val settingsDestination by viewModel.settingsDestination.collectAsStateWithLifecycle()
             val settings by viewModel.settings.collectAsStateWithLifecycle()
             // 삭제 작업이 DB 오류로 실패했을 때 사용자에게 토스트로 안내한다.
             LaunchedEffect(Unit) {
@@ -142,7 +143,6 @@ class MainActivity : ComponentActivity() {
             val historyStateHolder = rememberSaveableStateHolder()
             NotiCollectorTheme {
                 Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    val settingsState = settings
                     when {
                         !hasAccess -> {
                             NotificationPermissionScreen(
@@ -153,7 +153,22 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier.padding(innerPadding)
                             )
                         }
-                        settingsState == null -> {
+                        settingsDestination == SettingsDestination.MENU -> {
+                            NotificationOptionsScreen(
+                                onIntent = viewModel::dispatch,
+                                modifier = Modifier.padding(innerPadding)
+                            )
+                        }
+                        settingsDestination == SettingsDestination.COLLECTION_APPS -> {
+                            NotificationSettingsScreen(
+                                state = settings ?: NotificationSettingsState(),
+                                onIntent = viewModel::dispatch,
+                                loadAppIcon = viewModel::loadAppIcon,
+                                getCachedAppIcon = viewModel::getCachedAppIcon,
+                                modifier = Modifier.padding(innerPadding)
+                            )
+                        }
+                        else -> {
                             historyStateHolder.SaveableStateProvider("history") {
                                 NotificationScreen(
                                     state = state,
@@ -168,15 +183,6 @@ class MainActivity : ComponentActivity() {
                                     modifier = Modifier.padding(innerPadding)
                                 )
                             }
-                        }
-                        else -> {
-                            NotificationSettingsScreen(
-                                state = settingsState,
-                                onIntent = viewModel::dispatch,
-                                loadAppIcon = viewModel::loadAppIcon,
-                                getCachedAppIcon = viewModel::getCachedAppIcon,
-                                modifier = Modifier.padding(innerPadding)
-                            )
                         }
                     }
                 }
