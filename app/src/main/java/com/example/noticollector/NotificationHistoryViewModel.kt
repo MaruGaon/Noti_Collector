@@ -145,6 +145,8 @@ sealed interface NotificationHistoryIntent {
     data object CollectionSettingsClosed : NotificationHistoryIntent
     /** 목록 최하단에 도달해 다음 페이지([PAGE_SIZE])를 추가 로드할 때 */
     data object LoadMore : NotificationHistoryIntent
+    /** 캘린더에서 특정 날짜([startMillis]..[endMillis])를 선택해 해당 날짜의 마지막 알림으로 이동할 때 */
+    data class DateSelected(val startMillis: Long, val endMillis: Long) : NotificationHistoryIntent
     /** '전체 삭제' 확인 다이얼로그에서 삭제를 확정했을 때 */
     data object DeleteAllConfirmed : NotificationHistoryIntent
     /** 개별 알림 카드를 오른쪽으로 스와이프해 삭제할 때 */
@@ -226,6 +228,18 @@ class NotificationHistoryViewModel @Inject constructor(
 
     /** 삭제 실패 이벤트 Flow (개별 삭제 실패 시 해당 알림 ID, 전체·앱별 삭제 실패 시 `null`) */
     val deleteErrors: SharedFlow<Long?> = _deleteErrors.asSharedFlow()
+
+    /** 캘린더 날짜 선택으로 이동해야 할 대상 알림 ID 이벤트 스트림 */
+    private val _scrollToNotificationId = MutableSharedFlow<Long>(extraBufferCapacity = 4)
+
+    /** UI가 구독해 해당 알림 위치로 스크롤하는 일회성 이벤트 Flow */
+    val scrollToNotificationId: SharedFlow<Long> = _scrollToNotificationId.asSharedFlow()
+
+    /** 선택한 날짜에 저장된 알림이 없을 때 토스트 안내를 요청하는 이벤트 스트림 */
+    private val _dateNotFound = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+
+    /** UI가 구독해 '선택한 날짜에 알림 없음' 토스트를 표시하는 Flow */
+    val dateNotFound: SharedFlow<Unit> = _dateNotFound.asSharedFlow()
 
     /**
      * [request] 변화에 따라 DB에서 알림 목록 또는 앱 목록을 구독하는 내부 Flow.
@@ -451,6 +465,35 @@ class NotificationHistoryViewModel @Inject constructor(
                 }
             }
             NotificationHistoryIntent.LoadMore -> request.update { it.copy(limit = it.limit + PAGE_SIZE) }
+            is NotificationHistoryIntent.DateSelected -> viewModelScope.launch {
+                val query = request.value.query
+                if (query.isAppOverview) return@launch
+                try {
+                    val target = history.findLatestInRange(
+                        packageName = query.packageName,
+                        query = query.text,
+                        startMillis = intent.startMillis,
+                        endMillis = intent.endMillis,
+                    )
+                    if (target == null) {
+                        _dateNotFound.tryEmit(Unit)
+                        return@launch
+                    }
+                    val newerCount = history.countNewerThan(
+                        packageName = query.packageName,
+                        query = query.text,
+                        postedAt = target.postedAt,
+                        id = target.id,
+                    )
+                    val requiredLimit = newerCount + PAGE_SIZE
+                    request.update { current ->
+                        if (current.limit >= requiredLimit) current else current.copy(limit = requiredLimit)
+                    }
+                    _scrollToNotificationId.tryEmit(target.id)
+                } catch (error: SQLiteException) {
+                    Log.e("NotificationHistory", "Failed to locate notification for date", error)
+                }
+            }
             NotificationHistoryIntent.DeleteAllConfirmed -> viewModelScope.launch {
                 try {
                     history.deleteAllNotifications()

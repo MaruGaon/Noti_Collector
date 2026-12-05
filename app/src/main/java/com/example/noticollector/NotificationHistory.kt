@@ -316,6 +316,48 @@ abstract class NotificationHistory {
     abstract fun observeRecent(packageName: String?, query: String, limit: Int): Flow<List<SavedNotification>>
 
     /**
+     * 지정한 날짜 범위([startMillis]..[endMillis])에 속하는 알림 중 가장 마지막(최신) 1건을 조회한다.
+     * 캘린더에서 특정 날짜를 선택해 해당 위치로 이동할 때 사용한다.
+     */
+    @Query(
+        """
+        SELECT * FROM notifications
+        WHERE (:packageName IS NULL OR package_name = :packageName)
+          AND (:query = '' OR instr(lower(title), lower(:query)) > 0
+                          OR instr(lower(body), lower(:query)) > 0)
+          AND posted_at BETWEEN :startMillis AND :endMillis
+        ORDER BY posted_at DESC, id DESC
+        LIMIT 1
+        """
+    )
+    abstract suspend fun findLatestInRange(
+        packageName: String?,
+        query: String,
+        startMillis: Long,
+        endMillis: Long,
+    ): SavedNotification?
+
+    /**
+     * 현재 필터 조건에서 특정 알림([postedAt], [id])보다 목록 앞쪽에 위치한 알림 개수를 계산한다.
+     * 선택한 날짜의 알림이 현재 페이징 한도 밖에 있을 때 필요한 로드 건수를 산정하기 위해 사용한다.
+     */
+    @Query(
+        """
+        SELECT COUNT(*) FROM notifications
+        WHERE (:packageName IS NULL OR package_name = :packageName)
+          AND (:query = '' OR instr(lower(title), lower(:query)) > 0
+                          OR instr(lower(body), lower(:query)) > 0)
+          AND (posted_at > :postedAt OR (posted_at = :postedAt AND id > :id))
+        """
+    )
+    abstract suspend fun countNewerThan(
+        packageName: String?,
+        query: String,
+        postedAt: Long,
+        id: Long,
+    ): Int
+
+    /**
      * 저장된 알림이 1건 이상 존재하는 앱 목록을 가장 최근 알림 수신 시각 내림차순으로 관찰한다.
      * '앱별' 탭의 앱 개요 화면에서 사용한다.
      */

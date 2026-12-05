@@ -19,6 +19,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +49,9 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,6 +67,7 @@ import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -73,6 +78,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -101,10 +107,14 @@ import androidx.lifecycle.lifecycleScope
 import com.example.noticollector.ui.theme.NotiCollectorTheme
 import dagger.hilt.android.AndroidEntryPoint
 import java.text.DateFormat
+import java.util.Calendar
 import java.util.Date
+import java.util.TimeZone
 import javax.inject.Inject
+import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -144,6 +154,12 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 viewModel.deleteErrors.collect {
                     Toast.makeText(this@MainActivity, R.string.delete_failed, Toast.LENGTH_SHORT).show()
+                }
+            }
+            // 캘린더에서 선택한 날짜에 저장된 알림이 없을 때 사용자에게 토스트로 안내한다.
+            LaunchedEffect(Unit) {
+                viewModel.dateNotFound.collect {
+                    Toast.makeText(applicationContext, R.string.date_picker_empty, Toast.LENGTH_SHORT).show()
                 }
             }
             // 설정 화면을 열었다가 돌아와도 알림 목록의 스크롤 위치를 유지하기 위한 SaveableStateHolder
@@ -187,6 +203,7 @@ class MainActivity : ComponentActivity() {
                                     loadAppIcon = viewModel::loadAppIcon,
                                     getCachedAppIcon = viewModel::getCachedAppIcon,
                                     deleteErrors = viewModel.deleteErrors,
+                                    scrollToNotificationId = viewModel.scrollToNotificationId,
                                     onImageLongClick = ::saveNotificationImage,
                                     modifier = Modifier.padding(innerPadding)
                                 )
@@ -309,6 +326,7 @@ private fun NotificationScreen(
     loadAppIcon: suspend (String) -> Bitmap?,
     getCachedAppIcon: (String) -> Bitmap?,
     deleteErrors: Flow<Long?>,
+    scrollToNotificationId: Flow<Long>,
     onImageLongClick: (Bitmap) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -351,12 +369,13 @@ private fun NotificationScreen(
             loadAppIcon = loadAppIcon,
             getCachedAppIcon = getCachedAppIcon,
             deleteErrors = deleteErrors,
+            scrollToNotificationId = scrollToNotificationId,
             onImageLongClick = onImageLongClick,
             listState = listState,
         )
         if (showScrollToTop) {
             SmallFloatingActionButton(
-                onClick = { scope.launch { listState.animateScrollToItem(0) } },
+                onClick = { scope.launch { listState.smoothScrollToItem(0) } },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
             ) {
                 Icon(
@@ -525,11 +544,20 @@ private fun DeleteConfirmDialog(
 @Composable
 private fun NotificationFilters(
     state: NotificationHistoryState,
+    currentVisibleDate: String?,
+    onDateClick: () -> Unit,
     onIntent: (NotificationHistoryIntent) -> Unit,
     onDeleteAllClick: () -> Unit,
     onDeleteAppClick: (NotificationApp) -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
+    // 헤더 빈 공간을 탭했을 때 뒤쪽에 스크롤되어 있는 알림 카드가 클릭되지 않도록 터치 이벤트를 소비한다.
+    val headerInteractionSource = remember { MutableInteractionSource() }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.background)
+            .clickable(interactionSource = headerInteractionSource, indication = null) {}
+    ) {
         OutlinedTextField(
             value = state.searchText,
             onValueChange = { onIntent(NotificationHistoryIntent.SearchChanged(it)) },
@@ -574,9 +602,22 @@ private fun NotificationFilters(
         if (state.displayMode == NotificationDisplayMode.ALL) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (currentVisibleDate != null) {
+                    Text(
+                        text = currentVisibleDate,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(role = Role.Button, onClick = onDateClick)
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
+                    )
+                } else {
+                    Spacer(modifier = Modifier.width(1.dp))
+                }
                 TextButton(
                     onClick = onDeleteAllClick,
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
@@ -594,13 +635,28 @@ private fun NotificationFilters(
                 TextButton(onClick = { onIntent(NotificationHistoryIntent.AppClosed) }) {
                     Text(stringResource(R.string.back_to_apps))
                 }
-                Text(
-                    text = app.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).semantics { heading() }
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = app.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { heading() }
+                    )
+                    if (currentVisibleDate != null) {
+                        Text(
+                            text = currentVisibleDate,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(role = Role.Button, onClick = onDateClick)
+                                .padding(vertical = 2.dp)
+                        )
+                    }
+                }
                 TextButton(
                     onClick = { onDeleteAppClick(app) },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
@@ -629,6 +685,7 @@ private fun NotificationList(
     loadAppIcon: suspend (String) -> Bitmap?,
     getCachedAppIcon: (String) -> Bitmap?,
     deleteErrors: Flow<Long?>,
+    scrollToNotificationId: Flow<Long>,
     onImageLongClick: (Bitmap) -> Unit,
     listState: LazyListState,
 ) {
@@ -637,6 +694,50 @@ private fun NotificationList(
     val dateFormat = remember(configuration) {
         DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
     }
+    /** 상단 액션 바에 현재 스크롤 중인 알림의 날짜를 표시하기 위한 날짜 포맷터 */
+    val headerDateFormat = remember(configuration) {
+        DateFormat.getDateInstance(DateFormat.LONG)
+    }
+    /** 현재 화면(고정 헤더 바로 아래)에 보이고 있는 첫 번째 알림의 수신 시각 */
+    val currentVisiblePostedAt by remember(listState, state.notifications, state.isAppOverview) {
+        derivedStateOf {
+            if (state.isAppOverview || state.notifications.isEmpty()) return@derivedStateOf null
+            val visibleItems = listState.layoutInfo.visibleItemsInfo
+            val headerBottom = visibleItems.firstOrNull { it.key == "history_filters" }
+                ?.let { it.offset + it.size } ?: 0
+            val firstVisibleId = visibleItems
+                .firstOrNull { it.key is Long && (it.offset + it.size) > headerBottom }
+                ?.key as? Long
+                ?: visibleItems.firstOrNull { it.key is Long }?.key as? Long
+            firstVisibleId?.let { id ->
+                state.notifications.firstOrNull { it.id == id }?.postedAt
+            } ?: state.notifications.firstOrNull()?.postedAt
+        }
+    }
+    val currentVisibleDate = remember(currentVisiblePostedAt, headerDateFormat) {
+        currentVisiblePostedAt?.let { headerDateFormat.format(Date(it)) }
+    }
+    /** 캘린더 날짜 선택 다이얼로그 표시 여부 */
+    var showDatePicker by remember { mutableStateOf(false) }
+    val latestNotifications by rememberUpdatedState(state.notifications)
+    val latestHasAccess by rememberUpdatedState(state.hasAccess)
+
+    // 캘린더에서 선택한 날짜의 알림 ID를 수신하면, 목록에 로드될 때까지 기다린 뒤 고정 헤더 바로 아래로 스크롤한다.
+    LaunchedEffect(scrollToNotificationId, listState) {
+        scrollToNotificationId.collectLatest { targetId ->
+            val targetIndex = snapshotFlow {
+                latestNotifications.indexOfFirst { it.id == targetId }
+            }.first { it >= 0 }
+            val headerOffset = 1 + if (!latestHasAccess) 1 else 0
+            val headerHeight = listState.layoutInfo.visibleItemsInfo
+                .firstOrNull { it.key == "history_filters" }?.size ?: 0
+            listState.smoothScrollToItem(
+                index = headerOffset + targetIndex,
+                scrollOffset = -headerHeight,
+            )
+        }
+    }
+
     val lastNotificationId = state.notifications.lastOrNull()?.id
     // 마지막 알림 카드가 보이고 더 이상 아래로 스크롤할 수 없을 때 다음 페이지를 요청한다.
     LaunchedEffect(listState, state.hasMore, lastNotificationId) {
@@ -660,7 +761,14 @@ private fun NotificationList(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         stickyHeader(key = "history_filters") {
-            NotificationFilters(state, onIntent, onDeleteAllClick, onDeleteAppClick)
+            NotificationFilters(
+                state = state,
+                currentVisibleDate = currentVisibleDate,
+                onDateClick = { showDatePicker = true },
+                onIntent = onIntent,
+                onDeleteAllClick = onDeleteAllClick,
+                onDeleteAppClick = onDeleteAppClick,
+            )
         }
         if (!state.hasAccess) {
             item {
@@ -726,6 +834,114 @@ private fun NotificationList(
             }
         }
     }
+    if (showDatePicker) {
+        NotificationDatePickerDialog(
+            initialLocalMillis = currentVisiblePostedAt,
+            onDateSelected = { startMillis, endMillis ->
+                showDatePicker = false
+                onIntent(NotificationHistoryIntent.DateSelected(startMillis, endMillis))
+            },
+            onDismiss = { showDatePicker = false },
+        )
+    }
+}
+
+/**
+ * 상단 날짜 텍스트를 탭했을 때 띄우는 캘린더 날짜 선택 다이얼로그.
+ * Material 3 [DatePicker]의 UTC 자정 값을 기기 로컬 타임존의 하루 범위(`00:00:00.000`~`23:59:59.999`)로 변환해 전달한다.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NotificationDatePickerDialog(
+    initialLocalMillis: Long?,
+    onDateSelected: (startMillis: Long, endMillis: Long) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val initialUtcMillis = remember(initialLocalMillis) {
+        localMillisToUtcDateMillis(initialLocalMillis ?: System.currentTimeMillis())
+    }
+    val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialUtcMillis)
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val selectedUtc = datePickerState.selectedDateMillis
+                    if (selectedUtc != null) {
+                        val (start, end) = utcDateMillisToLocalDayRange(selectedUtc)
+                        onDateSelected(start, end)
+                    } else {
+                        onDismiss()
+                    }
+                }
+            ) {
+                Text(stringResource(R.string.date_picker_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.date_picker_cancel))
+            }
+        }
+    ) {
+        DatePicker(state = datePickerState)
+    }
+}
+
+/** 로컬 시각(Epoch ms)의 연·월·일을 UTC 자정 밀리초로 변환한다. (`DatePicker` 초기 선택 날짜용) */
+private fun localMillisToUtcDateMillis(localMillis: Long): Long {
+    val localCal = Calendar.getInstance().apply { timeInMillis = localMillis }
+    return Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+        clear()
+        set(
+            localCal.get(Calendar.YEAR),
+            localCal.get(Calendar.MONTH),
+            localCal.get(Calendar.DAY_OF_MONTH),
+        )
+    }.timeInMillis
+}
+
+/** `DatePicker`가 반환한 UTC 자정 밀리초를 기기 로컬 타임존의 해당 날짜 시작~끝 시각(ms)으로 변환한다. */
+private fun utcDateMillisToLocalDayRange(utcMillis: Long): Pair<Long, Long> {
+    val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = utcMillis }
+    val year = utcCal.get(Calendar.YEAR)
+    val month = utcCal.get(Calendar.MONTH)
+    val day = utcCal.get(Calendar.DAY_OF_MONTH)
+    val start = Calendar.getInstance().apply {
+        clear()
+        set(year, month, day, 0, 0, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+    val end = Calendar.getInstance().apply {
+        clear()
+        set(year, month, day, 23, 59, 59)
+        set(Calendar.MILLISECOND, 999)
+    }.timeInMillis
+    return start to end
+}
+
+/**
+ * [LazyColumn]에서 먼 거리 이동 시 중간 카드들의 불필요한 컴포지션·이미지 디코딩으로 인한
+ * 끊김을 줄이기 위해, 10개 이상 떨어진 위치는 목표 직전(6개 앞/뒤)으로 먼저 이동한 뒤
+ * 마지막 구간을 부드럽게 애니메이션 스크롤한다.
+ */
+private suspend fun LazyListState.smoothScrollToItem(
+    index: Int,
+    scrollOffset: Int = 0,
+) {
+    val totalCount = layoutInfo.totalItemsCount
+    if (totalCount <= 0) return
+    val clampedIndex = index.coerceIn(0, totalCount - 1)
+    val distance = abs(clampedIndex - firstVisibleItemIndex)
+    if (distance > 10) {
+        val preJumpIndex = if (clampedIndex > firstVisibleItemIndex) {
+            (clampedIndex - 6).coerceAtLeast(0)
+        } else {
+            (clampedIndex + 6).coerceAtMost(totalCount - 1)
+        }
+        scrollToItem(index = preJumpIndex)
+    }
+    animateScrollToItem(index = clampedIndex, scrollOffset = scrollOffset)
 }
 
 /** '앱별' 개요 목록에서 각 앱의 아이콘과 이름을 표시하는 행 Composable. */
