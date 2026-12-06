@@ -2,6 +2,7 @@ package com.example.noticollector
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -19,12 +20,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -72,6 +75,7 @@ internal fun oneUiSettingsCardColor(): Color =
  */
 @Composable
 fun NotificationOptionsScreen(
+    retentionPeriod: NotificationRetentionPeriod,
     onIntent: (NotificationHistoryIntent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -114,7 +118,7 @@ fun NotificationOptionsScreen(
                         .semantics { heading() }
                 )
             }
-            // 첫 번째 옵션 그룹: 알림 수집 관리
+            // 첫 번째 옵션 그룹: 알림 수집 및 보관 관리
             item(key = "options_group_collection") {
                 OneUiSettingsGroup {
                     OneUiSettingsItem(
@@ -125,10 +129,115 @@ fun NotificationOptionsScreen(
                         subtitle = stringResource(R.string.options_collection_apps_subtitle),
                         onClick = { onIntent(NotificationHistoryIntent.CollectionSettingsOpened) }
                     )
+                    OneUiSettingsDivider()
+                    OneUiSettingsItem(
+                        iconRes = R.drawable.ic_schedule,
+                        iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        title = stringResource(R.string.options_retention_title),
+                        subtitle = stringResource(retentionPeriod.labelRes()),
+                        onClick = { onIntent(NotificationHistoryIntent.RetentionSettingsOpened) }
+                    )
                 }
             }
         }
     }
+}
+
+/**
+ * 삼성 One UI 스타일의 '알림 보관 기간' 선택 화면.
+ * 제한 없음(기본), 30일, 60일, 1년, 3년 중 하나를 라디오 버튼으로 선택한다.
+ */
+@Composable
+fun NotificationRetentionScreen(
+    selectedPeriod: NotificationRetentionPeriod,
+    onIntent: (NotificationHistoryIntent) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val close = { onIntent(NotificationHistoryIntent.RetentionSettingsClosed) }
+    BackHandler(onBack = close)
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(oneUiSettingsBackground())
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            IconButton(onClick = close) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_arrow_back),
+                    contentDescription = stringResource(R.string.settings_back),
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Text(
+                text = stringResource(R.string.options_retention_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() }
+            )
+        }
+        Text(
+            text = stringResource(R.string.options_retention_description),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
+        )
+        OneUiSettingsGroup {
+            val entries = NotificationRetentionPeriod.entries
+            entries.forEachIndexed { index, period ->
+                val isSelected = period == selectedPeriod
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 60.dp)
+                        .selectable(
+                            selected = isSelected,
+                            role = Role.RadioButton,
+                            onClick = {
+                                onIntent(NotificationHistoryIntent.RetentionPeriodSelected(period))
+                            }
+                        )
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    RadioButton(
+                        selected = isSelected,
+                        onClick = null
+                    )
+                    Text(
+                        text = stringResource(period.labelRes()),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                if (index != entries.lastIndex) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 56.dp, end = 20.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@StringRes
+private fun NotificationRetentionPeriod.labelRes(): Int = when (this) {
+    NotificationRetentionPeriod.UNLIMITED -> R.string.retention_unlimited
+    NotificationRetentionPeriod.DAYS_30 -> R.string.retention_30_days
+    NotificationRetentionPeriod.DAYS_60 -> R.string.retention_60_days
+    NotificationRetentionPeriod.YEAR_1 -> R.string.retention_1_year
+    NotificationRetentionPeriod.YEAR_3 -> R.string.retention_3_years
 }
 
 /**

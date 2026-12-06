@@ -64,6 +64,8 @@ enum class SettingsDestination {
     MENU,
     /** 알림을 저장할 앱 목록 설정 화면 */
     COLLECTION_APPS,
+    /** 알림 보관 기간 설정 화면 */
+    RETENTION,
 }
 
 /**
@@ -143,6 +145,12 @@ sealed interface NotificationHistoryIntent {
     data object CollectionSettingsOpened : NotificationHistoryIntent
     /** '알림 저장 앱 관리' 화면에서 옵션 메인 화면으로 돌아갈 때 */
     data object CollectionSettingsClosed : NotificationHistoryIntent
+    /** 옵션 화면에서 '알림 보관 기간' 설정 화면으로 이동할 때 */
+    data object RetentionSettingsOpened : NotificationHistoryIntent
+    /** '알림 보관 기간' 설정 화면에서 옵션 메인 화면으로 돌아갈 때 */
+    data object RetentionSettingsClosed : NotificationHistoryIntent
+    /** '알림 보관 기간' 화면에서 보관 기간 옵션을 선택했을 때 */
+    data class RetentionPeriodSelected(val period: NotificationRetentionPeriod) : NotificationHistoryIntent
     /** 목록 최하단에 도달해 다음 페이지([PAGE_SIZE])를 추가 로드할 때 */
     data object LoadMore : NotificationHistoryIntent
     /** 캘린더에서 특정 날짜([startMillis]..[endMillis])를 선택해 해당 날짜의 마지막 알림으로 이동할 때 */
@@ -205,9 +213,25 @@ class NotificationHistoryViewModel @Inject constructor(
     private val history: NotificationHistory,
     /** 알림 삭제 시 함께 정리해야 하는 `PendingIntent` 메모리 캐시 */
     private val launchStore: NotificationLaunchStore,
+    /** 알림 보관 기간 설정 저장소 */
+    private val retentionStore: NotificationRetentionStore,
     /** 설치된 앱 목록 및 아이콘 조회를 위한 Application Context */
     @param:ApplicationContext private val context: Context,
 ) : ViewModel() {
+    /** 현재 설정된 알림 보관 기간 StateFlow */
+    val retentionPeriod: StateFlow<NotificationRetentionPeriod> = retentionStore.period
+
+    init {
+        // 앱 시작 시 설정된 보관 기간이 지난 오래된 알림이 있다면 1회 정리한다.
+        viewModelScope.launch {
+            val cutoff = retentionStore.current().cutoffMillis() ?: return@launch
+            try {
+                history.deleteNotificationsOlderThan(cutoff)
+            } catch (error: SQLiteException) {
+                Log.e("NotificationHistory", "Failed to prune expired notifications", error)
+            }
+        }
+    }
     /** 현재 탭·선택 앱·검색어·페이징 한도 요청 상태 */
     private val request = MutableStateFlow(HistoryRequest())
 
@@ -455,6 +479,26 @@ class NotificationHistoryViewModel @Inject constructor(
             }
             NotificationHistoryIntent.CollectionSettingsClosed -> {
                 _settingsDestination.value = SettingsDestination.MENU
+            }
+            NotificationHistoryIntent.RetentionSettingsOpened -> {
+                _settingsDestination.value = SettingsDestination.RETENTION
+            }
+            NotificationHistoryIntent.RetentionSettingsClosed -> {
+                _settingsDestination.value = SettingsDestination.MENU
+            }
+            is NotificationHistoryIntent.RetentionPeriodSelected -> {
+                retentionStore.set(intent.period)
+                val cutoff = intent.period.cutoffMillis()
+                if (cutoff != null) {
+                    viewModelScope.launch {
+                        try {
+                            history.deleteNotificationsOlderThan(cutoff)
+                            imageCache.evictAll()
+                        } catch (error: SQLiteException) {
+                            Log.e("NotificationHistory", "Failed to prune notifications after retention change", error)
+                        }
+                    }
+                }
             }
             is NotificationHistoryIntent.CollectionChanged -> viewModelScope.launch {
                 try {

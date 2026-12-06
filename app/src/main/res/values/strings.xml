@@ -13,6 +13,13 @@
     <string name="options_title">옵션</string>
     <string name="options_collection_apps_title">알림 저장 앱 관리</string>
     <string name="options_collection_apps_subtitle">알림을 저장할 앱 목록을 선택합니다.</string>
+    <string name="options_retention_title">알림 보관 기간</string>
+    <string name="options_retention_description">설정한 기간이 지난 알림은 자동으로 삭제됩니다.</string>
+    <string name="retention_unlimited">제한 없음</string>
+    <string name="retention_30_days">30일</string>
+    <string name="retention_60_days">60일</string>
+    <string name="retention_1_year">1년</string>
+    <string name="retention_3_years">3년</string>
     <string name="settings_back">뒤로</string>
     <string name="collection_settings_description">켠 앱의 새 알림을 저장합니다.</string>
     <string name="search_settings_apps_hint">앱 이름으로 검색</string>

@@ -387,4 +387,8 @@ abstract class NotificationHistory {
     /** 특정 앱(패키지명)의 모든 알림 기록을 삭제한다. */
     @Query("DELETE FROM notifications WHERE package_name = :packageName")
     abstract suspend fun deleteNotificationsByPackage(packageName: String)
+
+    /** 지정한 기준 시각([cutoffMillis])보다 오래된 알림 기록을 일괄 삭제한다. (이미지도 CASCADE 삭제) */
+    @Query("DELETE FROM notifications WHERE posted_at < :cutoffMillis")
+    abstract suspend fun deleteNotificationsOlderThan(cutoffMillis: Long)
 }

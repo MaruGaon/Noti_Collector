@@ -28,6 +28,9 @@ class NotificationCollectorService : NotificationListenerService() {
     /** 알림 클릭 시 원본 앱 화면으로 이동하기 위해 `PendingIntent`를 메모리에 캐싱하는 저장소 */
     @Inject lateinit var launchStore: NotificationLaunchStore
 
+    /** 알림 보관 기간 설정을 조회하기 위한 저장소 */
+    @Inject lateinit var retentionStore: NotificationRetentionStore
+
     /**
      * 알림 리스너가 시스템에 연결되었을 때 호출된다.
      * 연결 시점에 상태바에 이미 표시되어 있는 활성 알림들을 한 번 훑어 누락 없이 수집한다.
@@ -115,6 +118,7 @@ class NotificationCollectorService : NotificationListenerService() {
                         launchStore.put(savedId, sbn.packageName, sbn.notification.contentIntent)
                     }
                 }
+                pruneExpiredNotificationsIfNeeded()
             } catch (error: SQLiteException) {
                 Log.e("NotificationCollector", "Unable to save notification", error)
             } catch (_: BadParcelableException) {
@@ -127,7 +131,25 @@ class NotificationCollectorService : NotificationListenerService() {
         }
     }
 
+    /**
+     * 설정된 보관 기간이 지난 오래된 알림을 최소 [PRUNE_INTERVAL_MS](1시간) 간격으로 정리한다.
+     * `storageScope` 단일 직렬 스레드에서만 호출되므로 별도 동기화가 필요 없다.
+     */
+    private suspend fun pruneExpiredNotificationsIfNeeded() {
+        val now = System.currentTimeMillis()
+        if (now - lastPrunedAt < PRUNE_INTERVAL_MS) return
+        val cutoff = retentionStore.current().cutoffMillis(now) ?: return
+        lastPrunedAt = now
+        history.deleteNotificationsOlderThan(cutoff)
+    }
+
     private companion object {
+        /** 백그라운드 만료 알림 정리 최소 간격 (1시간) */
+        const val PRUNE_INTERVAL_MS = 60L * 60L * 1000L
+
+        /** 마지막으로 만료 알림을 정리한 시각 (Epoch ms) */
+        var lastPrunedAt = 0L
+
         /**
          * 알림 저장 작업을 단일 직렬 스트림(`limitedParallelism(1)`)으로 처리하는 코루틴 스코프.
          * 다수의 알림이 동시에 쏟아질 때 SQLite 락 경합을 줄이고 수신 순서를 보장하며,

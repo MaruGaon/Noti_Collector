@@ -150,6 +150,7 @@ class MainActivity : ComponentActivity() {
             val state by viewModel.state.collectAsStateWithLifecycle()
             val settingsDestination by viewModel.settingsDestination.collectAsStateWithLifecycle()
             val settings by viewModel.settings.collectAsStateWithLifecycle()
+            val retentionPeriod by viewModel.retentionPeriod.collectAsStateWithLifecycle()
             // 삭제 작업이 DB 오류로 실패했을 때 사용자에게 토스트로 안내한다.
             LaunchedEffect(Unit) {
                 viewModel.deleteErrors.collect {
@@ -178,6 +179,7 @@ class MainActivity : ComponentActivity() {
                         }
                         settingsDestination == SettingsDestination.MENU -> {
                             NotificationOptionsScreen(
+                                retentionPeriod = retentionPeriod,
                                 onIntent = viewModel::dispatch,
                                 modifier = Modifier.padding(innerPadding)
                             )
@@ -188,6 +190,13 @@ class MainActivity : ComponentActivity() {
                                 onIntent = viewModel::dispatch,
                                 loadAppIcon = viewModel::loadAppIcon,
                                 getCachedAppIcon = viewModel::getCachedAppIcon,
+                                modifier = Modifier.padding(innerPadding)
+                            )
+                        }
+                        settingsDestination == SettingsDestination.RETENTION -> {
+                            NotificationRetentionScreen(
+                                selectedPeriod = retentionPeriod,
+                                onIntent = viewModel::dispatch,
                                 modifier = Modifier.padding(innerPadding)
                             )
                         }
