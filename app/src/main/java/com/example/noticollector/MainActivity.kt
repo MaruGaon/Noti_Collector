@@ -62,14 +62,18 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -153,10 +157,27 @@ class MainActivity : ComponentActivity() {
             val settingsDestination by viewModel.settingsDestination.collectAsStateWithLifecycle()
             val settings by viewModel.settings.collectAsStateWithLifecycle()
             val retentionPeriod by viewModel.retentionPeriod.collectAsStateWithLifecycle()
-            // 삭제 작업이 완료되었을 때 사용자에게 토스트로 안내한다.
-            LaunchedEffect(Unit) {
-                viewModel.deleteCompleted.collect {
-                    Toast.makeText(applicationContext, R.string.delete_success, Toast.LENGTH_SHORT).show()
+            val pendingDelete by viewModel.pendingDelete.collectAsStateWithLifecycle()
+            val snackbarHostState = remember { SnackbarHostState() }
+            // 알림 삭제 시 하단 Snackbar로 안내하고 오른쪽 끝 '삭제 취소' 버튼으로 복구할 수 있게 한다.
+            LaunchedEffect(pendingDelete) {
+                val pending = pendingDelete
+                if (pending == null) {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    return@LaunchedEffect
+                }
+                val result = snackbarHostState.showSnackbar(
+                    message = getString(R.string.delete_success),
+                    actionLabel = getString(R.string.delete_undo),
+                    duration = SnackbarDuration.Short,
+                )
+                when (result) {
+                    SnackbarResult.ActionPerformed -> {
+                        viewModel.dispatch(NotificationHistoryIntent.UndoDelete(pending.token))
+                    }
+                    SnackbarResult.Dismissed -> {
+                        viewModel.dispatch(NotificationHistoryIntent.CommitDelete(pending.token))
+                    }
                 }
             }
             // 삭제 작업이 DB 오류로 실패했을 때 사용자에게 토스트로 안내한다.
@@ -174,7 +195,10 @@ class MainActivity : ComponentActivity() {
             // 설정 화면을 열었다가 돌아와도 알림 목록의 스크롤 위치를 유지하기 위한 SaveableStateHolder
             val historyStateHolder = rememberSaveableStateHolder()
             NotiCollectorTheme {
-                Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                ) { innerPadding ->
                     when {
                         !hasAccess -> {
                             NotificationPermissionScreen(
@@ -254,6 +278,13 @@ class MainActivity : ComponentActivity() {
             if (!granted) {
                 showAccessRequiredDialog = true
             }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) {
+            viewModel.dispatch(NotificationHistoryIntent.CommitPendingDelete)
         }
     }
 
@@ -1160,10 +1191,15 @@ private fun SwipeToDismissNotificationCard(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // 실수로 살짝 스와이프해 삭제되는 것을 막기 위해 카드 너비의 75% 이상(거의 끝까지) 밀어야 삭제 확정
-    val dismissState = rememberSwipeToDismissBoxState(
-        positionalThreshold = { totalDistance -> totalDistance * 0.75f }
-    )
+    // 실수로 살짝 스와이프해 삭제되는 것을 막기 위해 카드 너비의 75% 이상(거의 끝까지) 밀어야 삭제 확정.
+    // rememberSwipeToDismissBoxState는 rememberSaveable을 사용해 삭제 취소로 같은 notification.id가
+    // 복구될 때 이전 StartToEnd 상태를 복원해 재삭제 루프가 생기므로, 비저장 remember로 생성한다.
+    val dismissState = remember(notification.id) {
+        SwipeToDismissBoxState(
+            initialValue = SwipeToDismissBoxValue.Settled,
+            positionalThreshold = { totalDistance -> totalDistance * 0.75f },
+        )
+    }
     LaunchedEffect(dismissState.currentValue) {
         if (dismissState.currentValue == SwipeToDismissBoxValue.StartToEnd) {
             onDelete()

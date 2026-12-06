@@ -15,12 +15,15 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.text.Collator
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -37,6 +40,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
@@ -122,6 +126,24 @@ data class NotificationHistoryState(
 }
 
 /**
+ * Snackbar의 '삭제 취소' 대기 중인 보류 삭제 요청.
+ * 실제 DB 삭제는 Snackbar가 닫히거나 다른 삭제가 발생하거나 화면을 벗어날 때 확정된다.
+ */
+sealed interface PendingDelete {
+    /** 연속 삭제 요청을 구분하기 위한 고유 토큰 */
+    val token: Long
+
+    /** 개별 알림 1건 스와이프 삭제 */
+    data class Single(override val token: Long, val notificationId: Long) : PendingDelete
+
+    /** 특정 앱의 알림 전체 삭제 */
+    data class ByPackage(override val token: Long, val packageName: String) : PendingDelete
+
+    /** 모든 알림 전체 삭제 */
+    data class All(override val token: Long) : PendingDelete
+}
+
+/**
  * UI에서 ViewModel로 전달하는 모든 사용자 이벤트(단방향 데이터 흐름 Intent).
  */
 sealed interface NotificationHistoryIntent {
@@ -161,6 +183,12 @@ sealed interface NotificationHistoryIntent {
     data class NotificationDeleted(val id: Long) : NotificationHistoryIntent
     /** 특정 앱의 알림 전체 삭제를 확정했을 때 */
     data class DeleteAppConfirmed(val packageName: String) : NotificationHistoryIntent
+    /** Snackbar의 '삭제 취소' 버튼을 눌렀을 때 보류 중인 삭제를 복구한다 */
+    data class UndoDelete(val token: Long) : NotificationHistoryIntent
+    /** Snackbar가 시간 초과 등으로 닫혔을 때 해당 보류 삭제를 DB에 최종 반영한다 */
+    data class CommitDelete(val token: Long) : NotificationHistoryIntent
+    /** 앱이 백그라운드로 전환되는 등 대기 중인 보류 삭제가 있으면 즉시 DB에 반영한다 */
+    data object CommitPendingDelete : NotificationHistoryIntent
 }
 
 /**
@@ -253,11 +281,25 @@ class NotificationHistoryViewModel @Inject constructor(
     /** 삭제 실패 이벤트 Flow (개별 삭제 실패 시 해당 알림 ID, 전체·앱별 삭제 실패 시 `null`) */
     val deleteErrors: SharedFlow<Long?> = _deleteErrors.asSharedFlow()
 
-    /** 삭제 성공 시 UI에 토스트 안내를 요청하는 일회성 이벤트 스트림 */
-    private val _deleteCompleted = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+    /** 보류 삭제 토큰 발급기 */
+    private val nextDeleteToken = AtomicLong(0L)
 
-    /** UI가 구독해 삭제 완료 토스트를 표시하는 Flow */
-    val deleteCompleted: SharedFlow<Unit> = _deleteCompleted.asSharedFlow()
+    /** ViewModel 종료 시에도 보류 삭제 커밋을 안전하게 마무리하기 위한 IO 스코프 */
+    private val deleteCommitScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Snackbar에서 '삭제 취소'를 기다리고 있는 보류 삭제 상태 */
+    private val _pendingDelete = MutableStateFlow<PendingDelete?>(null)
+
+    /** UI가 구독해 삭제 안내 Snackbar('삭제 취소' 버튼 포함)를 표시하는 StateFlow */
+    val pendingDelete: StateFlow<PendingDelete?> = _pendingDelete.asStateFlow()
+
+    /** DB 삭제가 진행 중인 항목 집합 (삭제 완료 전 잠시 목록에 깜빡이며 재노출되는 현상 방지) */
+    private val _committingDeletes = MutableStateFlow<Set<PendingDelete>>(emptySet())
+
+    /** 현재 UI에서 숨겨야 하는 보류·커밋 진행 중 삭제 요청 전체 집합 */
+    private val hiddenDeletes = combine(_pendingDelete, _committingDeletes) { pending, committing ->
+        if (pending != null) committing + pending else committing
+    }
 
     /** 캘린더 날짜 선택으로 이동해야 할 대상 알림 ID 이벤트 스트림 */
     private val _scrollToNotificationId = MutableSharedFlow<Long>(extraBufferCapacity = 4)
@@ -300,17 +342,28 @@ class NotificationHistoryViewModel @Inject constructor(
 
     /**
      * 메인 화면이 구독하는 최종 UI 상태 StateFlow.
-     * [request], [pages], [access]를 조합해 로딩·페이징·검색 상태를 일관되게 노출한다.
+     * [request], [pages], [access], [hiddenDeletes]를 조합해 로딩·페이징·검색·보류 삭제 상태를 일관되게 노출한다.
      */
-    val state = combine(request, pages, access) { current, page, granted ->
+    val state = combine(request, pages, access, hiddenDeletes) { current, page, granted, hidden ->
         val query = current.query
         // limit만 증가한 더보기(LoadMore) 중에는 기존 페이지를 유지해 화면 깜빡임을 방지한다.
         val matchingPage = page?.takeIf {
             it.query.copy(limit = query.limit) == query
         }
         val rows = matchingPage?.rows.orEmpty()
-        val visible = rows.take(matchingPage?.query?.limit ?: query.limit)
-        val apps = matchingPage?.apps.orEmpty()
+        val rawVisible = rows.take(matchingPage?.query?.limit ?: query.limit)
+        val visible = if (hidden.isEmpty()) {
+            rawVisible
+        } else {
+            rawVisible.filterNot { it.isHiddenBy(hidden) }
+        }
+        val rawApps = matchingPage?.apps.orEmpty()
+        val apps = if (hidden.isEmpty()) {
+            rawApps
+        } else {
+            rawApps.filterNot { it.isHiddenBy(hidden) }
+        }
+        val clearedByDelete = hidden.isNotEmpty() && query.isClearedBy(hidden)
         NotificationHistoryState(
             notifications = visible,
             apps = apps,
@@ -319,7 +372,7 @@ class NotificationHistoryViewModel @Inject constructor(
             searchText = if (current.isAppOverview) "" else current.searchText,
             hasAccess = granted,
             isLoading = matchingPage == null,
-            hasMore = !query.isAppOverview && matchingPage?.query == query && rows.size > query.limit,
+            hasMore = !clearedByDelete && !query.isAppOverview && matchingPage?.query == query && rows.size > query.limit,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NotificationHistoryState())
 
@@ -548,39 +601,122 @@ class NotificationHistoryViewModel @Inject constructor(
                     Log.e("NotificationHistory", "Failed to locate notification for date", error)
                 }
             }
-            NotificationHistoryIntent.DeleteAllConfirmed -> viewModelScope.launch {
-                try {
-                    history.deleteAllNotifications()
-                    launchStore.clear()
-                    imageCache.evictAll()
-                    _deleteCompleted.tryEmit(Unit)
-                } catch (error: SQLiteException) {
-                    Log.e("NotificationHistory", "Failed to delete all notifications", error)
-                    _deleteErrors.tryEmit(null)
+            NotificationHistoryIntent.DeleteAllConfirmed -> {
+                scheduleDelete(PendingDelete.All(nextDeleteToken.incrementAndGet()))
+            }
+            is NotificationHistoryIntent.NotificationDeleted -> {
+                scheduleDelete(PendingDelete.Single(nextDeleteToken.incrementAndGet(), intent.id))
+            }
+            is NotificationHistoryIntent.DeleteAppConfirmed -> {
+                scheduleDelete(PendingDelete.ByPackage(nextDeleteToken.incrementAndGet(), intent.packageName))
+            }
+            is NotificationHistoryIntent.UndoDelete -> {
+                _pendingDelete.update { current ->
+                    if (current?.token == intent.token) null else current
                 }
             }
-            is NotificationHistoryIntent.NotificationDeleted -> viewModelScope.launch {
-                try {
-                    history.deleteNotification(intent.id)
-                    launchStore.remove(intent.id)
-                    imageCache.remove(intent.id)
-                    _deleteCompleted.tryEmit(Unit)
-                } catch (error: SQLiteException) {
-                    Log.e("NotificationHistory", "Failed to delete notification ${intent.id}", error)
-                    _deleteErrors.tryEmit(intent.id)
+            is NotificationHistoryIntent.CommitDelete -> {
+                val target = _pendingDelete.getAndUpdate { current ->
+                    if (current?.token == intent.token) null else current
+                }
+                if (target?.token == intent.token) {
+                    commitDelete(target)
                 }
             }
-            is NotificationHistoryIntent.DeleteAppConfirmed -> viewModelScope.launch {
-                try {
-                    history.deleteNotificationsByPackage(intent.packageName)
-                    launchStore.removeByPackage(intent.packageName)
-                    imageCache.evictAll()
-                    _deleteCompleted.tryEmit(Unit)
-                } catch (error: SQLiteException) {
-                    Log.e("NotificationHistory", "Failed to delete notifications for ${intent.packageName}", error)
-                    _deleteErrors.tryEmit(null)
+            NotificationHistoryIntent.CommitPendingDelete -> {
+                val target = _pendingDelete.getAndUpdate { null }
+                if (target != null) {
+                    commitDelete(target)
                 }
             }
         }
     }
+
+    /**
+     * 새 삭제 요청을 보류 상태로 등록한다.
+     * 이미 대기 중인 이전 삭제 요청이 있으면 먼저 DB에 확정 반영해 유실을 방지한다.
+     */
+    private fun scheduleDelete(pending: PendingDelete) {
+        val previous = _pendingDelete.getAndUpdate { pending }
+        if (previous != null) {
+            commitDelete(previous)
+        }
+    }
+
+    /** 보류 중이던 삭제 요청을 실제 DB, 인텐트 캐시, 이미지 캐시에 반영한다. */
+    private fun commitDelete(pending: PendingDelete) {
+        _committingDeletes.update { it + pending }
+        deleteCommitScope.launch {
+            try {
+                when (pending) {
+                    is PendingDelete.Single -> {
+                        history.deleteNotification(pending.notificationId)
+                        launchStore.remove(pending.notificationId)
+                        imageCache.remove(pending.notificationId)
+                    }
+                    is PendingDelete.ByPackage -> {
+                        history.deleteNotificationsByPackage(pending.packageName)
+                        launchStore.removeByPackage(pending.packageName)
+                        imageCache.evictAll()
+                    }
+                    is PendingDelete.All -> {
+                        history.deleteAllNotifications()
+                        launchStore.clear()
+                        imageCache.evictAll()
+                    }
+                }
+            } catch (error: SQLiteException) {
+                when (pending) {
+                    is PendingDelete.Single -> {
+                        Log.e("NotificationHistory", "Failed to delete notification ${pending.notificationId}", error)
+                        _deleteErrors.tryEmit(pending.notificationId)
+                    }
+                    is PendingDelete.ByPackage -> {
+                        Log.e("NotificationHistory", "Failed to delete notifications for ${pending.packageName}", error)
+                        _deleteErrors.tryEmit(null)
+                    }
+                    is PendingDelete.All -> {
+                        Log.e("NotificationHistory", "Failed to delete all notifications", error)
+                        _deleteErrors.tryEmit(null)
+                    }
+                }
+            } finally {
+                _committingDeletes.update { it - pending }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        val pending = _pendingDelete.getAndUpdate { null }
+        if (pending != null) {
+            commitDelete(pending)
+        }
+    }
 }
+
+private fun SavedNotification.isHiddenBy(deletes: Set<PendingDelete>): Boolean =
+    deletes.any { delete ->
+        when (delete) {
+            is PendingDelete.Single -> delete.notificationId == id
+            is PendingDelete.ByPackage -> delete.packageName == packageName
+            is PendingDelete.All -> true
+        }
+    }
+
+private fun NotificationApp.isHiddenBy(deletes: Set<PendingDelete>): Boolean =
+    deletes.any { delete ->
+        when (delete) {
+            is PendingDelete.Single -> false
+            is PendingDelete.ByPackage -> delete.packageName == packageName
+            is PendingDelete.All -> true
+        }
+    }
+
+private fun HistoryQuery.isClearedBy(deletes: Set<PendingDelete>): Boolean =
+    deletes.any { delete ->
+        when (delete) {
+            is PendingDelete.Single -> false
+            is PendingDelete.ByPackage -> delete.packageName == packageName
+            is PendingDelete.All -> true
+        }
+    }
