@@ -639,33 +639,28 @@ private fun NotificationFilters(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                TextButton(onClick = { onIntent(NotificationHistoryIntent.AppClosed) }) {
-                    Text(stringResource(R.string.back_to_apps))
-                }
-                Column(modifier = Modifier.weight(1f)) {
+                if (currentVisibleDate != null) {
                     Text(
-                        text = app.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.semantics { heading() }
+                        text = currentVisibleDate,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(role = Role.Button, onClick = onDateClick)
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
                     )
-                    if (currentVisibleDate != null) {
-                        Text(
-                            text = currentVisibleDate,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable(role = Role.Button, onClick = onDateClick)
-                                .padding(vertical = 2.dp)
-                        )
-                    }
                 }
+                Text(
+                    text = app.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { heading() }
+                )
                 TextButton(
                     onClick = { onDeleteAppClick(app) },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)

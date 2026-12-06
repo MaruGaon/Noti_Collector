@@ -456,7 +456,11 @@ class NotificationHistoryViewModel @Inject constructor(
         when (intent) {
             is NotificationHistoryIntent.AccessChecked -> access.value = intent.granted
             is NotificationHistoryIntent.DisplayModeSelected -> request.update {
-                if (it.mode == intent.mode) it else it.copy(mode = intent.mode, selectedApp = null, searchText = "", limit = PAGE_SIZE)
+                if (it.mode == intent.mode && it.selectedApp == null) {
+                    it
+                } else {
+                    it.copy(mode = intent.mode, selectedApp = null, searchText = "", limit = PAGE_SIZE)
+                }
             }
             is NotificationHistoryIntent.AppOpened -> request.update {
                 it.copy(selectedApp = intent.app, searchText = "", limit = PAGE_SIZE)
