@@ -3,6 +3,7 @@ package com.example.noticollector
 import android.app.ActivityOptions
 import android.app.PendingIntent
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Build
@@ -15,7 +16,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -1010,7 +1010,7 @@ private sealed interface HistoryListItem {
  */
 private fun buildTimelineItems(
     notifications: List<SavedNotification>,
-    context: android.content.Context,
+    context: Context,
     todayLabel: String,
     yesterdayLabel: String,
 ): List<HistoryListItem> {
@@ -1222,7 +1222,6 @@ private fun SwipeToDismissNotificationCard(
  * 이미지 캐시([getCachedPicture])를 초기값으로 사용해 스크롤 재진입 시 깜빡임 없이 렌더링하며,
  * 이미지를 길게 누르면 [onImageLongClick]을 호출해 기기 갤러리에 바로 저장한다.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun NotificationCard(
     notification: SavedNotification,

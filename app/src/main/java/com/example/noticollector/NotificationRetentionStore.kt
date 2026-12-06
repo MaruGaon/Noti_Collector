@@ -1,6 +1,7 @@
 package com.example.noticollector
 
 import android.content.Context
+import androidx.core.content.edit
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -58,7 +59,7 @@ class NotificationRetentionStore @Inject constructor(
     /** 새 보관 기간을 저장하고 구독 중인 UI에 즉시 반영한다. */
     fun set(period: NotificationRetentionPeriod) {
         if (_period.value == period) return
-        prefs.edit().putString(KEY_RETENTION_PERIOD, period.name).apply()
+        prefs.edit { putString(KEY_RETENTION_PERIOD, period.name) }
         _period.value = period
     }
 
