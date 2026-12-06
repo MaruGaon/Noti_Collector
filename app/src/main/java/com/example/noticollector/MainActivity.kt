@@ -153,10 +153,16 @@ class MainActivity : ComponentActivity() {
             val settingsDestination by viewModel.settingsDestination.collectAsStateWithLifecycle()
             val settings by viewModel.settings.collectAsStateWithLifecycle()
             val retentionPeriod by viewModel.retentionPeriod.collectAsStateWithLifecycle()
+            // 삭제 작업이 완료되었을 때 사용자에게 토스트로 안내한다.
+            LaunchedEffect(Unit) {
+                viewModel.deleteCompleted.collect {
+                    Toast.makeText(applicationContext, R.string.delete_success, Toast.LENGTH_SHORT).show()
+                }
+            }
             // 삭제 작업이 DB 오류로 실패했을 때 사용자에게 토스트로 안내한다.
             LaunchedEffect(Unit) {
                 viewModel.deleteErrors.collect {
-                    Toast.makeText(this@MainActivity, R.string.delete_failed, Toast.LENGTH_SHORT).show()
+                    Toast.makeText(applicationContext, R.string.delete_failed, Toast.LENGTH_SHORT).show()
                 }
             }
             // 캘린더에서 선택한 날짜에 저장된 알림이 없을 때 사용자에게 토스트로 안내한다.
@@ -1154,7 +1160,10 @@ private fun SwipeToDismissNotificationCard(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val dismissState = rememberSwipeToDismissBoxState()
+    // 실수로 살짝 스와이프해 삭제되는 것을 막기 위해 카드 너비의 75% 이상(거의 끝까지) 밀어야 삭제 확정
+    val dismissState = rememberSwipeToDismissBoxState(
+        positionalThreshold = { totalDistance -> totalDistance * 0.75f }
+    )
     LaunchedEffect(dismissState.currentValue) {
         if (dismissState.currentValue == SwipeToDismissBoxValue.StartToEnd) {
             onDelete()

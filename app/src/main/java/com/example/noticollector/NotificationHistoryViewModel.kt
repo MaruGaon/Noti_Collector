@@ -253,6 +253,12 @@ class NotificationHistoryViewModel @Inject constructor(
     /** 삭제 실패 이벤트 Flow (개별 삭제 실패 시 해당 알림 ID, 전체·앱별 삭제 실패 시 `null`) */
     val deleteErrors: SharedFlow<Long?> = _deleteErrors.asSharedFlow()
 
+    /** 삭제 성공 시 UI에 토스트 안내를 요청하는 일회성 이벤트 스트림 */
+    private val _deleteCompleted = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+
+    /** UI가 구독해 삭제 완료 토스트를 표시하는 Flow */
+    val deleteCompleted: SharedFlow<Unit> = _deleteCompleted.asSharedFlow()
+
     /** 캘린더 날짜 선택으로 이동해야 할 대상 알림 ID 이벤트 스트림 */
     private val _scrollToNotificationId = MutableSharedFlow<Long>(extraBufferCapacity = 4)
 
@@ -547,6 +553,7 @@ class NotificationHistoryViewModel @Inject constructor(
                     history.deleteAllNotifications()
                     launchStore.clear()
                     imageCache.evictAll()
+                    _deleteCompleted.tryEmit(Unit)
                 } catch (error: SQLiteException) {
                     Log.e("NotificationHistory", "Failed to delete all notifications", error)
                     _deleteErrors.tryEmit(null)
@@ -557,6 +564,7 @@ class NotificationHistoryViewModel @Inject constructor(
                     history.deleteNotification(intent.id)
                     launchStore.remove(intent.id)
                     imageCache.remove(intent.id)
+                    _deleteCompleted.tryEmit(Unit)
                 } catch (error: SQLiteException) {
                     Log.e("NotificationHistory", "Failed to delete notification ${intent.id}", error)
                     _deleteErrors.tryEmit(intent.id)
@@ -567,6 +575,7 @@ class NotificationHistoryViewModel @Inject constructor(
                     history.deleteNotificationsByPackage(intent.packageName)
                     launchStore.removeByPackage(intent.packageName)
                     imageCache.evictAll()
+                    _deleteCompleted.tryEmit(Unit)
                 } catch (error: SQLiteException) {
                     Log.e("NotificationHistory", "Failed to delete notifications for ${intent.packageName}", error)
                     _deleteErrors.tryEmit(null)
