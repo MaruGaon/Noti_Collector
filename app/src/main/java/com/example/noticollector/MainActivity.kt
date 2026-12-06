@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.text.format.DateUtils
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -90,6 +91,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -694,6 +696,7 @@ private fun NotificationList(
     listState: LazyListState,
 ) {
     /** 로케일 변경 시에만 재생성해 모든 알림 카드에서 공유하는 날짜·시각 포맷터 */
+    val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val dateFormat = remember(configuration) {
         DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
@@ -701,6 +704,12 @@ private fun NotificationList(
     /** 상단 액션 바에 현재 스크롤 중인 알림의 날짜를 표시하기 위한 날짜 포맷터 */
     val headerDateFormat = remember(configuration) {
         DateFormat.getDateInstance(DateFormat.LONG)
+    }
+    val todayLabel = stringResource(R.string.date_today)
+    val yesterdayLabel = stringResource(R.string.date_yesterday)
+    /** 알림 목록 사이에 날짜 구분선 헤더(오늘, 어제, M월 d일 등)를 삽입한 타임라인 표시 목록 */
+    val timelineItems = remember(state.notifications, configuration, todayLabel, yesterdayLabel) {
+        buildTimelineItems(state.notifications, context, todayLabel, yesterdayLabel)
     }
     /** 현재 화면(고정 헤더 바로 아래)에 보이고 있는 첫 번째 알림의 수신 시각 */
     val currentVisiblePostedAt by remember(listState, state.notifications, state.isAppOverview) {
@@ -723,20 +732,30 @@ private fun NotificationList(
     }
     /** 캘린더 날짜 선택 다이얼로그 표시 여부 */
     var showDatePicker by remember { mutableStateOf(false) }
-    val latestNotifications by rememberUpdatedState(state.notifications)
+    val latestTimelineItems by rememberUpdatedState(timelineItems)
     val latestHasAccess by rememberUpdatedState(state.hasAccess)
 
     // 캘린더에서 선택한 날짜의 알림 ID를 수신하면, 목록에 로드될 때까지 기다린 뒤 고정 헤더 바로 아래로 스크롤한다.
     LaunchedEffect(scrollToNotificationId, listState) {
         scrollToNotificationId.collectLatest { targetId ->
-            val targetIndex = snapshotFlow {
-                latestNotifications.indexOfFirst { it.id == targetId }
+            val targetItemIndex = snapshotFlow {
+                latestTimelineItems.indexOfFirst {
+                    it is HistoryListItem.NotificationItem && it.notification.id == targetId
+                }
             }.first { it >= 0 }
+            // 대상 알림 바로 위가 해당 날짜의 구분선 헤더이면 헤더가 함께 보이도록 그 위치로 맞춘다.
+            val scrollTargetIndex = if (targetItemIndex > 0 &&
+                latestTimelineItems[targetItemIndex - 1] is HistoryListItem.DateHeader
+            ) {
+                targetItemIndex - 1
+            } else {
+                targetItemIndex
+            }
             val headerOffset = 1 + if (!latestHasAccess) 1 else 0
             val headerHeight = listState.layoutInfo.visibleItemsInfo
                 .firstOrNull { it.key == "history_filters" }?.size ?: 0
             listState.smoothScrollToItem(
-                index = headerOffset + targetIndex,
+                index = headerOffset + scrollTargetIndex,
                 scrollOffset = -headerHeight,
             )
         }
@@ -820,20 +839,32 @@ private fun NotificationList(
                 }
             }
             else -> {
-                items(state.notifications, key = { it.id }) { notification ->
-                    SwipeToDismissNotificationCard(
-                        notification = notification,
-                        dateFormat = dateFormat,
-                        observePicture = observePicture,
-                        getCachedPicture = getCachedPicture,
-                        loadAppIcon = loadAppIcon,
-                        getCachedAppIcon = getCachedAppIcon,
-                        deleteErrors = deleteErrors,
-                        onClick = { onNotificationClick(notification) },
-                        onImageLongClick = onImageLongClick,
-                        onDelete = { onIntent(NotificationHistoryIntent.NotificationDeleted(notification.id)) },
-                        modifier = Modifier.animateItem(),
-                    )
+                items(timelineItems, key = { it.key }) { item ->
+                    when (item) {
+                        is HistoryListItem.DateHeader -> {
+                            NotificationDateDivider(
+                                label = item.label,
+                                isFirst = item.isFirst,
+                                modifier = Modifier.animateItem(),
+                            )
+                        }
+                        is HistoryListItem.NotificationItem -> {
+                            val notification = item.notification
+                            SwipeToDismissNotificationCard(
+                                notification = notification,
+                                dateFormat = dateFormat,
+                                observePicture = observePicture,
+                                getCachedPicture = getCachedPicture,
+                                loadAppIcon = loadAppIcon,
+                                getCachedAppIcon = getCachedAppIcon,
+                                deleteErrors = deleteErrors,
+                                onClick = { onNotificationClick(notification) },
+                                onImageLongClick = onImageLongClick,
+                                onDelete = { onIntent(NotificationHistoryIntent.NotificationDeleted(notification.id)) },
+                                modifier = Modifier.animateItem(),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -946,6 +977,108 @@ private suspend fun LazyListState.smoothScrollToItem(
         scrollToItem(index = preJumpIndex)
     }
     animateScrollToItem(index = clampedIndex, scrollOffset = scrollOffset)
+}
+
+/** 알림 타임라인 [LazyColumn]에 표시되는 항목 (날짜 구분선 헤더 또는 개별 알림 카드) */
+private sealed interface HistoryListItem {
+    val key: Any
+
+    data class DateHeader(
+        val dayKey: Int,
+        val label: String,
+        val isFirst: Boolean,
+    ) : HistoryListItem {
+        override val key: Any get() = "date_$dayKey"
+    }
+
+    data class NotificationItem(
+        val notification: SavedNotification,
+    ) : HistoryListItem {
+        override val key: Any get() = notification.id
+    }
+}
+
+/**
+ * 시간순 알림 목록 사이에 날짜가 바뀌는 지점마다 `오늘`, `어제`, `12월 2일`(작년 이전은 연도 포함)
+ * 구분선 헤더 항목을 삽입한 타임라인 리스트를 생성한다.
+ */
+private fun buildTimelineItems(
+    notifications: List<SavedNotification>,
+    context: android.content.Context,
+    todayLabel: String,
+    yesterdayLabel: String,
+): List<HistoryListItem> {
+    if (notifications.isEmpty()) return emptyList()
+    val cal = Calendar.getInstance()
+    val currentYear = cal.get(Calendar.YEAR)
+    val todayKey = calendarDayKey(cal)
+    cal.add(Calendar.DAY_OF_YEAR, -1)
+    val yesterdayKey = calendarDayKey(cal)
+
+    val result = ArrayList<HistoryListItem>(notifications.size + 8)
+    var lastDayKey: Int? = null
+    for (notification in notifications) {
+        cal.timeInMillis = notification.postedAt
+        val dayKey = calendarDayKey(cal)
+        if (dayKey != lastDayKey) {
+            val label = when (dayKey) {
+                todayKey -> todayLabel
+                yesterdayKey -> yesterdayLabel
+                else -> {
+                    val flags = if (cal.get(Calendar.YEAR) == currentYear) {
+                        DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_NO_YEAR
+                    } else {
+                        DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR
+                    }
+                    DateUtils.formatDateTime(context, notification.postedAt, flags)
+                }
+            }
+            result.add(
+                HistoryListItem.DateHeader(
+                    dayKey = dayKey,
+                    label = label,
+                    isFirst = lastDayKey == null,
+                )
+            )
+            lastDayKey = dayKey
+        }
+        result.add(HistoryListItem.NotificationItem(notification))
+    }
+    return result
+}
+
+private fun calendarDayKey(cal: Calendar): Int =
+    cal.get(Calendar.YEAR) * 10_000 + (cal.get(Calendar.MONTH) + 1) * 100 + cal.get(Calendar.DAY_OF_MONTH)
+
+/** 알림 목록 사이에서 날짜 구분을 시각적으로 보여주는 타임라인 구분선 헤더 Composable. */
+@Composable
+private fun NotificationDateDivider(
+    label: String,
+    isFirst: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = if (isFirst) 2.dp else 10.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        HorizontalDivider(
+            modifier = Modifier.weight(1f),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.semantics { heading() }
+        )
+        HorizontalDivider(
+            modifier = Modifier.weight(1f),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+        )
+    }
 }
 
 /** '앱별' 개요 목록에서 각 앱의 아이콘과 이름을 표시하는 행 Composable. */
