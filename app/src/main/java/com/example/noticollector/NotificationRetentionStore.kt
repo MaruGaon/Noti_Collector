@@ -46,7 +46,7 @@ enum class NotificationRetentionPeriod(val days: Int?) {
  */
 @Singleton
 class NotificationRetentionStore @Inject constructor(
-    @param:ApplicationContext context: Context,
+    @ApplicationContext context: Context,
 ) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 

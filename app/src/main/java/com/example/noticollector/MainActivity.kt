@@ -55,7 +55,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -1002,7 +1001,6 @@ private fun NotificationList(
  * @param onDateSelected '이동' 버튼을 눌렀을 때 선택한 날짜의 로컬 시작 시각(`startMillis`)과 종료 시각(`endMillis`)을 전달하는 콜백
  * @param onDismiss '취소' 버튼 클릭, 바깥 영역 터치 또는 날짜 미선택 시 다이얼로그를 닫는 콜백
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NotificationDatePickerDialog(
     initialLocalMillis: Long?,

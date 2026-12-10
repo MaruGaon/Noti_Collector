@@ -30,7 +30,7 @@ enum class AppThemeMode {
  */
 @Singleton
 class NotificationThemeStore @Inject constructor(
-    @param:ApplicationContext context: Context,
+    @ApplicationContext context: Context,
 ) {
     private val prefs = context.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
 
@@ -38,9 +38,6 @@ class NotificationThemeStore @Inject constructor(
 
     /** 현재 적용 중인 화면 테마 모드 StateFlow */
     val themeMode: StateFlow<AppThemeMode> = _themeMode.asStateFlow()
-
-    /** 현재 저장된 화면 테마 모드 값을 즉시 반환한다. */
-    fun current(): AppThemeMode = _themeMode.value
 
     /**
      * 새 화면 테마 모드를 저장하고 구독 중인 UI에 즉시 반영한다.
