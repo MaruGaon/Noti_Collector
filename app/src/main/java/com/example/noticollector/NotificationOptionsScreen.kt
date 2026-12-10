@@ -5,7 +5,6 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +41,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.noticollector.ui.theme.LocalIsDarkTheme
 
 /** One UI 설정 화면의 둥근 카드 모서리 반경 */
 internal val OneUiCardShape = RoundedCornerShape(26.dp)
@@ -49,7 +49,7 @@ internal val OneUiCardShape = RoundedCornerShape(26.dp)
 /** One UI 설정 화면의 배경색 (라이트: 연한 회색 톤, 다크: 어두운 배경) */
 @Composable
 internal fun oneUiSettingsBackground(): Color =
-    if (isSystemInDarkTheme()) {
+    if (LocalIsDarkTheme.current) {
         MaterialTheme.colorScheme.background
     } else {
         MaterialTheme.colorScheme.surfaceContainerLow
@@ -58,7 +58,7 @@ internal fun oneUiSettingsBackground(): Color =
 /** One UI 설정 화면의 그룹 카드 배경색 (라이트: 순백, 다크: 다크 서피스) */
 @Composable
 internal fun oneUiSettingsCardColor(): Color =
-    if (isSystemInDarkTheme()) {
+    if (LocalIsDarkTheme.current) {
         MaterialTheme.colorScheme.surfaceContainerHigh
     } else {
         MaterialTheme.colorScheme.surfaceContainerLowest
@@ -71,12 +71,14 @@ internal fun oneUiSettingsCardColor(): Color =
  * [OneUiSettingsItem]을 사용해 일관된 디자인으로 확장할 수 있다.
  *
  * @param retentionPeriod 현재 설정된 알림 보관 기간 ([NotificationRetentionPeriod], '알림 보관 기간' 항목의 부제로 표시)
- * @param onIntent 옵션 닫기 및 하위 설정 화면(수집 앱 관리, 보관 기간 설정) 이동 이벤트를 ViewModel로 전달하는 콜백
+ * @param themeMode 현재 설정된 화면 테마 모드 ([AppThemeMode], '화면 테마' 항목의 부제로 표시)
+ * @param onIntent 옵션 닫기 및 하위 설정 화면(수집 앱 관리, 보관 기간, 화면 테마 설정) 이동 이벤트를 ViewModel로 전달하는 콜백
  * @param modifier 외부에서 전달받는 레이아웃 [Modifier] (주로 `Scaffold`의 `innerPadding`)
  */
 @Composable
 fun NotificationOptionsScreen(
     retentionPeriod: NotificationRetentionPeriod,
+    themeMode: AppThemeMode,
     onIntent: (NotificationHistoryIntent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -138,6 +140,19 @@ fun NotificationOptionsScreen(
                         title = stringResource(R.string.options_retention_title),
                         subtitle = stringResource(retentionPeriod.labelRes()),
                         onClick = { onIntent(NotificationHistoryIntent.RetentionSettingsOpened) }
+                    )
+                }
+            }
+            // 두 번째 옵션 그룹: 화면 테마 설정
+            item(key = "options_group_display") {
+                OneUiSettingsGroup {
+                    OneUiSettingsItem(
+                        iconRes = R.drawable.ic_palette,
+                        iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                        title = stringResource(R.string.options_theme_title),
+                        subtitle = stringResource(themeMode.labelRes()),
+                        onClick = { onIntent(NotificationHistoryIntent.ThemeSettingsOpened) }
                     )
                 }
             }
@@ -243,6 +258,104 @@ private fun NotificationRetentionPeriod.labelRes(): Int = when (this) {
     NotificationRetentionPeriod.DAYS_60 -> R.string.retention_60_days
     NotificationRetentionPeriod.YEAR_1 -> R.string.retention_1_year
     NotificationRetentionPeriod.YEAR_3 -> R.string.retention_3_years
+}
+
+/**
+ * 삼성 One UI 스타일의 '화면 테마' 선택 화면.
+ * 시스템 설정(기본), 라이트 모드, 다크 모드 중 하나를 라디오 버튼으로 선택한다.
+ *
+ * @param selectedMode 현재 선택되어 있는 화면 테마 모드 ([AppThemeMode], 라디오 버튼 선택 상태 표시에 사용)
+ * @param onIntent 화면 테마 선택([NotificationHistoryIntent.ThemeModeSelected]) 및 화면 닫기 이벤트를 ViewModel로 전달하는 콜백
+ * @param modifier 외부에서 전달받는 레이아웃 [Modifier] (주로 `Scaffold`의 `innerPadding`)
+ */
+@Composable
+fun NotificationThemeScreen(
+    selectedMode: AppThemeMode,
+    onIntent: (NotificationHistoryIntent) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val close = { onIntent(NotificationHistoryIntent.ThemeSettingsClosed) }
+    BackHandler(onBack = close)
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(oneUiSettingsBackground())
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            IconButton(onClick = close) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_arrow_back),
+                    contentDescription = stringResource(R.string.settings_back),
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Text(
+                text = stringResource(R.string.options_theme_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() }
+            )
+        }
+        Text(
+            text = stringResource(R.string.options_theme_description),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
+        )
+        OneUiSettingsGroup {
+            val entries = AppThemeMode.entries
+            entries.forEachIndexed { index, mode ->
+                val isSelected = mode == selectedMode
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 60.dp)
+                        .selectable(
+                            selected = isSelected,
+                            role = Role.RadioButton,
+                            onClick = {
+                                onIntent(NotificationHistoryIntent.ThemeModeSelected(mode))
+                            }
+                        )
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    RadioButton(
+                        selected = isSelected,
+                        onClick = null
+                    )
+                    Text(
+                        text = stringResource(mode.labelRes()),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                if (index != entries.lastIndex) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 56.dp, end = 20.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@StringRes
+private fun AppThemeMode.labelRes(): Int = when (this) {
+    AppThemeMode.SYSTEM -> R.string.theme_system
+    AppThemeMode.LIGHT -> R.string.theme_light
+    AppThemeMode.DARK -> R.string.theme_dark
 }
 
 /**

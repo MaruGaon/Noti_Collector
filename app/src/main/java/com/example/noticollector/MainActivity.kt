@@ -6,12 +6,14 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.format.DateUtils
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -21,6 +23,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -157,6 +160,22 @@ class MainActivity : ComponentActivity() {
             val settingsDestination by viewModel.settingsDestination.collectAsStateWithLifecycle()
             val settings by viewModel.settings.collectAsStateWithLifecycle()
             val retentionPeriod by viewModel.retentionPeriod.collectAsStateWithLifecycle()
+            val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+            val systemDark = isSystemInDarkTheme()
+            val isDarkTheme = when (themeMode) {
+                AppThemeMode.SYSTEM -> systemDark
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.DARK -> true
+            }
+            // 선택한 테마에 맞춰 상단 상태바 및 하단 내비게이션 바 아이콘 색상을 즉시 갱신한다.
+            LaunchedEffect(isDarkTheme) {
+                val style = if (isDarkTheme) {
+                    SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
             val pendingDelete by viewModel.pendingDelete.collectAsStateWithLifecycle()
             val snackbarHostState = remember { SnackbarHostState() }
             // 알림 삭제 시 하단 Snackbar로 안내하고 오른쪽 끝 '삭제 취소' 버튼으로 복구할 수 있게 한다.
@@ -194,7 +213,7 @@ class MainActivity : ComponentActivity() {
             }
             // 설정 화면을 열었다가 돌아와도 알림 목록의 스크롤 위치를 유지하기 위한 SaveableStateHolder
             val historyStateHolder = rememberSaveableStateHolder()
-            NotiCollectorTheme {
+            NotiCollectorTheme(darkTheme = isDarkTheme) {
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
                     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -212,6 +231,7 @@ class MainActivity : ComponentActivity() {
                         settingsDestination == SettingsDestination.MENU -> {
                             NotificationOptionsScreen(
                                 retentionPeriod = retentionPeriod,
+                                themeMode = themeMode,
                                 onIntent = viewModel::dispatch,
                                 modifier = Modifier.padding(innerPadding)
                             )
@@ -228,6 +248,13 @@ class MainActivity : ComponentActivity() {
                         settingsDestination == SettingsDestination.RETENTION -> {
                             NotificationRetentionScreen(
                                 selectedPeriod = retentionPeriod,
+                                onIntent = viewModel::dispatch,
+                                modifier = Modifier.padding(innerPadding)
+                            )
+                        }
+                        settingsDestination == SettingsDestination.THEME -> {
+                            NotificationThemeScreen(
+                                selectedMode = themeMode,
                                 onIntent = viewModel::dispatch,
                                 modifier = Modifier.padding(innerPadding)
                             )

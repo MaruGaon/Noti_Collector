@@ -8,7 +8,12 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
+
+/** 현재 앱에 실제로 적용된 다크 테마 여부를 하위 Composable에 전달하는 CompositionLocal */
+val LocalIsDarkTheme = staticCompositionLocalOf { false }
 
 /** Android 12 미만 또는 Dynamic Color 비활성 시 사용하는 다크 색상표 */
 private val DarkColorScheme = darkColorScheme(
@@ -47,9 +52,11 @@ fun NotiCollectorTheme(
         else -> LightColorScheme
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        content = content
-    )
+    CompositionLocalProvider(LocalIsDarkTheme provides darkTheme) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = Typography,
+            content = content
+        )
+    }
 }

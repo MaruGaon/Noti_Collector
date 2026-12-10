@@ -70,6 +70,8 @@ enum class SettingsDestination {
     COLLECTION_APPS,
     /** 알림 보관 기간 설정 화면 */
     RETENTION,
+    /** 화면 테마(시스템 설정/라이트/다크 모드) 설정 화면 */
+    THEME,
 }
 
 /**
@@ -173,6 +175,12 @@ sealed interface NotificationHistoryIntent {
     data object RetentionSettingsClosed : NotificationHistoryIntent
     /** '알림 보관 기간' 화면에서 보관 기간 옵션을 선택했을 때 */
     data class RetentionPeriodSelected(val period: NotificationRetentionPeriod) : NotificationHistoryIntent
+    /** 옵션 화면에서 '화면 테마' 설정 화면으로 이동할 때 */
+    data object ThemeSettingsOpened : NotificationHistoryIntent
+    /** '화면 테마' 설정 화면에서 옵션 메인 화면으로 돌아갈 때 */
+    data object ThemeSettingsClosed : NotificationHistoryIntent
+    /** '화면 테마' 화면에서 테마 모드를 선택했을 때 */
+    data class ThemeModeSelected(val mode: AppThemeMode) : NotificationHistoryIntent
     /** 목록 최하단에 도달해 다음 페이지([PAGE_SIZE])를 추가 로드할 때 */
     data object LoadMore : NotificationHistoryIntent
     /** 캘린더에서 특정 날짜([startMillis]..[endMillis])를 선택해 해당 날짜의 마지막 알림으로 이동할 때 */
@@ -243,11 +251,16 @@ class NotificationHistoryViewModel @Inject constructor(
     private val launchStore: NotificationLaunchStore,
     /** 알림 보관 기간 설정 저장소 */
     private val retentionStore: NotificationRetentionStore,
+    /** 화면 테마 모드 설정 저장소 */
+    private val themeStore: NotificationThemeStore,
     /** 설치된 앱 목록 및 아이콘 조회를 위한 Application Context */
     @param:ApplicationContext private val context: Context,
 ) : ViewModel() {
     /** 현재 설정된 알림 보관 기간 StateFlow */
     val retentionPeriod: StateFlow<NotificationRetentionPeriod> = retentionStore.period
+
+    /** 현재 설정된 화면 테마 모드 StateFlow */
+    val themeMode: StateFlow<AppThemeMode> = themeStore.themeMode
 
     init {
         // 앱 시작 시 설정된 보관 기간이 지난 오래된 알림이 있다면 1회 정리한다.
@@ -580,6 +593,15 @@ class NotificationHistoryViewModel @Inject constructor(
                         }
                     }
                 }
+            }
+            NotificationHistoryIntent.ThemeSettingsOpened -> {
+                _settingsDestination.value = SettingsDestination.THEME
+            }
+            NotificationHistoryIntent.ThemeSettingsClosed -> {
+                _settingsDestination.value = SettingsDestination.MENU
+            }
+            is NotificationHistoryIntent.ThemeModeSelected -> {
+                themeStore.set(intent.mode)
             }
             is NotificationHistoryIntent.CollectionChanged -> viewModelScope.launch {
                 try {

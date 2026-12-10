@@ -19,6 +19,11 @@
     <string name="retention_60_days">60일</string>
     <string name="retention_1_year">1년</string>
     <string name="retention_3_years">3년</string>
+    <string name="options_theme_title">화면 테마</string>
+    <string name="options_theme_description">앱에 적용할 화면 테마를 선택합니다.</string>
+    <string name="theme_system">시스템 설정</string>
+    <string name="theme_light">라이트 모드</string>
+    <string name="theme_dark">다크 모드</string>
     <string name="settings_back">뒤로</string>
     <string name="collection_settings_description">켠 앱의 새 알림을 저장합니다.</string>
     <string name="search_settings_apps_hint">앱 이름으로 검색</string>
