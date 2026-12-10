@@ -37,6 +37,8 @@ object NotificationDatabaseModule {
     /**
      * 클라우드 백업에서 제외되는 `noBackupFilesDir` 경로에 `notifications.db`를 생성·오픈하고,
      * v1~v9 사이의 모든 스키마 마이그레이션을 등록한다.
+     *
+     * @param context `noBackupFilesDir` 경로 조회 및 Room DB 빌더 초기화에 사용할 Application [Context]
      */
     @Provides
     @Singleton
@@ -57,7 +59,11 @@ object NotificationDatabaseModule {
         )
             .build()
 
-    /** [NotificationDatabase]로부터 [NotificationHistory] DAO를 추출해 주입한다. */
+    /**
+     * [NotificationDatabase]로부터 [NotificationHistory] DAO를 추출해 주입한다.
+     *
+     * @param database Hilt가 제공하는 싱글톤 [NotificationDatabase] 인스턴스
+     */
     @Provides
     fun provideHistory(database: NotificationDatabase): NotificationHistory =
         database.notificationHistory()
@@ -209,6 +215,8 @@ private object AddCollectionRules : Migration(3, 4) {
 /**
  * v1 또는 v2 -> v3 마이그레이션: `notifications` 테이블 스키마를 정규화하고
  * 중복 방지 유니크 인덱스 및 최신순 정렬 인덱스를 추가한다.
+ *
+ * @param fromVersion 마이그레이션 시작 스키마 버전 (`1` 또는 `2`)
  */
 private class MigrateNotificationHistory(private val fromVersion: Int) : Migration(fromVersion, 3) {
     override fun migrate(db: SupportSQLiteDatabase) {

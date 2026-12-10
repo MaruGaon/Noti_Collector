@@ -306,6 +306,8 @@ class MainActivity : ComponentActivity() {
      *
      * 1. [launchStore]에 캐시된 [PendingIntent]가 있으면 우선 실행해 원본 화면으로 바로 이동한다.
      * 2. 만료·취소되었거나 캐시에 없으면 패키지명의 런처 인텐트로 해당 앱을 대신 실행한다.
+     *
+     * @param notification 사용자가 탭한 알림 레코드 (`id`로 캐시된 `PendingIntent` 조회, `packageName`으로 앱 실행 폴백)
      */
     private fun openNotification(notification: SavedNotification) {
         val pendingIntent = launchStore.get(notification.id)
@@ -344,6 +346,8 @@ class MainActivity : ComponentActivity() {
     /**
      * 알림 카드의 이미지를 길게 눌렀을 때 IO 스레드에서 기기 갤러리(`Pictures/NotiCollector`)로 저장하고
      * 결과를 토스트로 안내한다.
+     *
+     * @param bitmap 갤러리에 PNG 파일로 저장할 디코딩된 알림 이미지 [Bitmap]
      */
     private fun saveNotificationImage(bitmap: Bitmap) {
         lifecycleScope.launch {
@@ -362,6 +366,19 @@ class MainActivity : ComponentActivity() {
  * - 탭별·앱별 스크롤 상태([LazyListState])를 독립적으로 유지한다.
  * - 스크롤이 내려간 상태에서는 우측 하단에 '맨 위로 이동' FAB을 표시한다.
  * - 전체 삭제 및 앱별 삭제 확인 다이얼로그 상태를 관리한다.
+ *
+ * @param state 현재 알림 목록, 앱 목록, 보기 모드, 검색어, 권한·로딩·페이징 상태를 담은 [NotificationHistoryState]
+ * @param onIntent 탭 전환, 검색, 삭제, 페이징 등 사용자 이벤트를 ViewModel로 전달하는 콜백
+ * @param openSettings 시스템 '알림 접근' 설정 화면을 여는 콜백 (권한 안내 카드 버튼에서 사용)
+ * @param openNotification 알림 카드를 탭했을 때 원본 `PendingIntent` 또는 해당 앱을 실행하는 콜백
+ * @param observePicture 알림 ID를 전달받아 첨부 이미지와 Large Icon 변화를 관찰하는 Flow 생성 함수
+ * @param getCachedPicture 알림 ID를 전달받아 메모리 캐시에 디코딩된 이미지를 즉시 조회하는 함수 (초기값 용도)
+ * @param loadAppIcon 패키지명을 전달받아 앱 아이콘 [Bitmap]을 비동기로 로드하는 함수
+ * @param getCachedAppIcon 패키지명을 전달받아 메모리 캐시된 앱 아이콘을 즉시 조회하는 함수
+ * @param deleteErrors DB 삭제 실패 시 실패한 알림 ID(전체·앱별 삭제는 `null`)를 전달하는 이벤트 Flow
+ * @param scrollToNotificationId 캘린더 날짜 선택 후 스크롤 이동할 대상 알림 ID를 전달하는 이벤트 Flow
+ * @param onImageLongClick 알림 카드의 이미지를 길게 눌렀을 때 해당 [Bitmap]을 갤러리에 저장하는 콜백
+ * @param modifier 외부에서 전달받는 레이아웃 [Modifier] (주로 `Scaffold`의 `innerPadding`)
  */
 @Composable
 private fun NotificationScreen(
@@ -460,6 +477,9 @@ private fun NotificationScreen(
 /**
  * 앱 시작 시 '알림 접근' 권한이 없을 때 표시하는 전체 화면 권한 안내 페이지.
  * 필수 접근 권한의 목적을 안내하고, 하단 '확인' 버튼으로 시스템 알림 접근 설정 화면으로 이동한다.
+ *
+ * @param onConfirm 하단 '확인' 버튼을 눌렀을 때 시스템 알림 접근 설정 화면으로 이동시키는 콜백
+ * @param modifier 외부에서 전달받는 레이아웃 [Modifier] (주로 `Scaffold`의 `innerPadding`)
  */
 @Composable
 internal fun NotificationPermissionScreen(
@@ -538,6 +558,8 @@ internal fun NotificationPermissionScreen(
 /**
  * 시스템 설정에서 필수 권한('알림 접근')을 허용하지 않고 복귀했을 때 표시하는 안내 다이얼로그.
  * 확인을 누르면 앱을 종료한다.
+ *
+ * @param onDismiss 다이얼로그 '확인' 버튼 클릭 또는 바깥 영역 터치 시 다이얼로그를 닫고 앱을 종료하는 콜백
  */
 @Composable
 internal fun AccessRequiredDialog(
@@ -557,6 +579,11 @@ internal fun AccessRequiredDialog(
 
 /**
  * 알림 전체 삭제 또는 특정 앱 알림 삭제 전 사용자 확인을 받는 공통 AlertDialog.
+ *
+ * @param title 다이얼로그 상단에 표시할 제목 문자열 (예: '전체 알림 기록 삭제')
+ * @param message 삭제 대상과 영향을 안내하는 본문 메시지 문자열
+ * @param onConfirm '삭제' 버튼을 눌렀을 때 실제 삭제 처리를 진행하는 콜백
+ * @param onDismiss '취소' 버튼 클릭 또는 바깥 영역 터치 시 다이얼로그를 닫는 콜백
  */
 @Composable
 private fun DeleteConfirmDialog(
@@ -588,6 +615,13 @@ private fun DeleteConfirmDialog(
 /**
  * 리스트 상단에 고정(`stickyHeader`)되는 검색창, 보기 모드 탭(모두/앱별),
  * 설정 버튼 및 삭제 액션 바를 렌더링한다.
+ *
+ * @param state 검색어, 보기 모드, 선택된 앱, 개요 화면 여부 등을 담은 [NotificationHistoryState]
+ * @param currentVisibleDate 현재 화면 최상단에 보이는 알림의 날짜 문자열 (`null`이면 날짜 버튼 숨김)
+ * @param onDateClick 상단 날짜 텍스트를 탭했을 때 캘린더 날짜 선택 다이얼로그를 여는 콜백
+ * @param onIntent 검색어 변경, 탭 전환, 옵션 화면 열기 이벤트를 ViewModel로 전달하는 콜백
+ * @param onDeleteAllClick '모두' 탭의 '전체 삭제' 버튼을 눌렀을 때 확인 다이얼로그를 여는 콜백
+ * @param onDeleteAppClick '앱별' 상세 화면의 '삭제' 버튼을 눌렀을 때 해당 [NotificationApp] 삭제 확인 다이얼로그를 여는 콜백
  */
 @Composable
 private fun NotificationFilters(
@@ -714,6 +748,21 @@ private fun NotificationFilters(
 /**
  * 필터 헤더, 권한 안내 카드, 로딩/빈 상태 안내, 앱 목록 또는 알림 카드 리스트를 렌더링하는 [LazyColumn].
  * 리스트 최하단 아이템이 화면에 노출되면 자동으로 [NotificationHistoryIntent.LoadMore]를 발생시켜 페이징을 수행한다.
+ *
+ * @param state 알림 목록, 앱 목록, 로딩·빈 상태·페이징 여부를 담은 [NotificationHistoryState]
+ * @param openSettings 권한 미허용 시 표시되는 안내 카드에서 시스템 설정 화면을 여는 콜백
+ * @param onIntent 검색, 탭 전환, 앱 열기, 페이징, 날짜 이동, 개별 삭제 이벤트를 전달하는 콜백
+ * @param onDeleteAllClick 상단 '전체 삭제' 버튼 클릭 시 확인 다이얼로그를 띄우는 콜백
+ * @param onDeleteAppClick 앱 상세 상단 '삭제' 버튼 클릭 시 해당 앱 삭제 확인 다이얼로그를 띄우는 콜백
+ * @param onNotificationClick 알림 카드를 탭했을 때 원본 알림 화면 또는 해당 앱을 실행하는 콜백
+ * @param observePicture 알림 ID별 첨부 이미지·Large Icon 변화를 관찰하는 Flow 생성 함수
+ * @param getCachedPicture 알림 ID별 메모리 캐시된 이미지를 즉시 조회하는 함수
+ * @param loadAppIcon 패키지명별 앱 아이콘 [Bitmap]을 비동기로 로드하는 함수
+ * @param getCachedAppIcon 패키지명별 메모리 캐시된 앱 아이콘을 즉시 조회하는 함수
+ * @param deleteErrors 스와이프 삭제 실패 시 해당 카드 위치를 원복하기 위해 구독하는 실패 알림 ID Flow
+ * @param scrollToNotificationId 캘린더 날짜 선택 후 해당 알림 위치로 스크롤하기 위해 구독하는 대상 알림 ID Flow
+ * @param onImageLongClick 알림 카드의 이미지를 길게 눌렀을 때 갤러리에 저장하는 콜백
+ * @param listState 현재 탭·화면(모두/앱 개요/앱 상세)에 대응하는 [LazyListState]
  */
 @Composable
 private fun NotificationList(
@@ -921,6 +970,10 @@ private fun NotificationList(
 /**
  * 상단 날짜 텍스트를 탭했을 때 띄우는 캘린더 날짜 선택 다이얼로그.
  * Material 3 [DatePicker]의 UTC 자정 값을 기기 로컬 타임존의 하루 범위(`00:00:00.000`~`23:59:59.999`)로 변환해 전달한다.
+ *
+ * @param initialLocalMillis 캘린더를 열었을 때 기본 선택해 둘 로컬 기준 시각(Epoch ms, `null`이면 현재 시각 사용)
+ * @param onDateSelected '이동' 버튼을 눌렀을 때 선택한 날짜의 로컬 시작 시각(`startMillis`)과 종료 시각(`endMillis`)을 전달하는 콜백
+ * @param onDismiss '취소' 버튼 클릭, 바깥 영역 터치 또는 날짜 미선택 시 다이얼로그를 닫는 콜백
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -960,7 +1013,11 @@ private fun NotificationDatePickerDialog(
     }
 }
 
-/** 로컬 시각(Epoch ms)의 연·월·일을 UTC 자정 밀리초로 변환한다. (`DatePicker` 초기 선택 날짜용) */
+/**
+ * 로컬 시각(Epoch ms)의 연·월·일을 UTC 자정 밀리초로 변환한다. (`DatePicker` 초기 선택 날짜용)
+ *
+ * @param localMillis 변환할 기기 로컬 타임존 기준 시각(Epoch ms)
+ */
 private fun localMillisToUtcDateMillis(localMillis: Long): Long {
     val localCal = Calendar.getInstance().apply { timeInMillis = localMillis }
     return Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
@@ -973,7 +1030,11 @@ private fun localMillisToUtcDateMillis(localMillis: Long): Long {
     }.timeInMillis
 }
 
-/** `DatePicker`가 반환한 UTC 자정 밀리초를 기기 로컬 타임존의 해당 날짜 시작~끝 시각(ms)으로 변환한다. */
+/**
+ * `DatePicker`가 반환한 UTC 자정 밀리초를 기기 로컬 타임존의 해당 날짜 시작~끝 시각(ms)으로 변환한다.
+ *
+ * @param utcMillis `DatePicker`에서 사용자가 선택한 날짜의 UTC 자정 시각(Epoch ms)
+ */
 private fun utcDateMillisToLocalDayRange(utcMillis: Long): Pair<Long, Long> {
     val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = utcMillis }
     val year = utcCal.get(Calendar.YEAR)
@@ -996,6 +1057,9 @@ private fun utcDateMillisToLocalDayRange(utcMillis: Long): Pair<Long, Long> {
  * [LazyColumn]에서 먼 거리 이동 시 중간 카드들의 불필요한 컴포지션·이미지 디코딩으로 인한
  * 끊김을 줄이기 위해, 10개 이상 떨어진 위치는 목표 직전(6개 앞/뒤)으로 먼저 이동한 뒤
  * 마지막 구간을 부드럽게 애니메이션 스크롤한다.
+ *
+ * @param index 스크롤하여 이동할 목표 아이템의 `LazyColumn` 인덱스
+ * @param scrollOffset 목표 아이템 상단에 적용할 추가 픽셀 오프셋 (기본값 `0`, 고정 헤더 높이 보정 등에 사용)
  */
 private suspend fun LazyListState.smoothScrollToItem(
     index: Int,
@@ -1038,6 +1102,11 @@ private sealed interface HistoryListItem {
 /**
  * 시간순 알림 목록 사이에 날짜가 바뀌는 지점마다 `오늘`, `어제`, `12월 2일`(작년 이전은 연도 포함)
  * 구분선 헤더 항목을 삽입한 타임라인 리스트를 생성한다.
+ *
+ * @param notifications 최신순으로 정렬된 알림 레코드 목록
+ * @param context 로케일에 맞는 날짜 포맷팅([DateUtils.formatDateTime])에 사용할 [Context]
+ * @param todayLabel 오늘 날짜 구분선에 표시할 문자열 리소스 값 (예: `"오늘"`)
+ * @param yesterdayLabel 어제 날짜 구분선에 표시할 문자열 리소스 값 (예: `"어제"`)
  */
 private fun buildTimelineItems(
     notifications: List<SavedNotification>,
@@ -1084,10 +1153,21 @@ private fun buildTimelineItems(
     return result
 }
 
+/**
+ * [Calendar]의 연·월·일을 `YYYYMMDD` 형태의 정수 키로 변환해 날짜 경계 비교에 사용한다.
+ *
+ * @param cal 날짜 키를 추출할 [Calendar] 인스턴스
+ */
 private fun calendarDayKey(cal: Calendar): Int =
     cal.get(Calendar.YEAR) * 10_000 + (cal.get(Calendar.MONTH) + 1) * 100 + cal.get(Calendar.DAY_OF_MONTH)
 
-/** 알림 목록 사이에서 날짜 구분을 시각적으로 보여주는 타임라인 구분선 헤더 Composable. */
+/**
+ * 알림 목록 사이에서 날짜 구분을 시각적으로 보여주는 타임라인 구분선 헤더 Composable.
+ *
+ * @param label 중앙에 표시할 날짜 라벨 문자열 (예: `오늘`, `어제`, `12월 2일`)
+ * @param isFirst 목록의 가장 첫 번째 날짜 헤더인지 여부 (`true`이면 상단 여백을 줄여 헤더 바로 아래에 자연스럽게 배치)
+ * @param modifier 리스트 아이템 애니메이션(`animateItem`) 등 외부에서 전달받는 레이아웃 [Modifier]
+ */
 @Composable
 private fun NotificationDateDivider(
     label: String,
@@ -1118,7 +1198,14 @@ private fun NotificationDateDivider(
     }
 }
 
-/** '앱별' 개요 목록에서 각 앱의 아이콘과 이름을 표시하는 행 Composable. */
+/**
+ * '앱별' 개요 목록에서 각 앱의 아이콘과 이름을 표시하는 행 Composable.
+ *
+ * @param app 표시할 앱의 패키지명과 이름을 담은 [NotificationApp]
+ * @param loadAppIcon 패키지명을 전달받아 앱 아이콘 [Bitmap]을 비동기로 로드하는 함수
+ * @param getCachedAppIcon 패키지명을 전달받아 메모리 캐시된 앱 아이콘을 즉시 조회하는 함수
+ * @param onClick 해당 앱 행을 탭했을 때 그 앱의 알림 상세 목록으로 이동하는 콜백
+ */
 @Composable
 private fun NotificationAppRow(
     app: NotificationApp,
@@ -1136,6 +1223,12 @@ private fun NotificationAppRow(
 /**
  * 앱 아이콘을 메모리 캐시에서 우선 표시하고, 캐시에 없으면 비동기로 로드하는 공용 아이콘 Composable.
  * 아이콘을 불러올 수 없고 [showInitial]이 true이면 앱 이름 첫 글자를 원형 배지로 대체 표시한다.
+ *
+ * @param app 아이콘을 조회할 대상 앱 정보([NotificationApp.packageName]으로 아이콘 로드, [NotificationApp.name]으로 이니셜 생성)
+ * @param loadAppIcon 패키지명을 전달받아 앱 아이콘 [Bitmap]을 비동기로 로드하는 함수
+ * @param getCachedAppIcon 패키지명을 전달받아 메모리 캐시된 앱 아이콘을 즉시 조회하는 함수 (초기값 용도)
+ * @param size 아이콘(또는 대체 원형 배지)의 가로·세로 크기 (기본값 `36.dp`)
+ * @param showInitial 아이콘을 불러오지 못했을 때 앱 이름 첫 글자 배지를 표시할지 여부 (`false`이면 빈 공간 유지)
  */
 @Composable
 internal fun NotificationAppIcon(
@@ -1176,6 +1269,18 @@ internal fun NotificationAppIcon(
 /**
  * 개별 알림 카드에 오른쪽 스와이프(`StartToEnd`) 삭제 제스처를 감싸는 래퍼 Composable.
  * 스와이프가 완료되면 [onDelete] 콜백을 호출해 DB에서 알림을 제거한다.
+ *
+ * @param notification 카드에 렌더링할 저장된 알림 데이터([SavedNotification])
+ * @param dateFormat 알림 수신 시각(`postedAt`)을 표시 문자열로 변환할 공용 [DateFormat]
+ * @param observePicture 알림 ID를 전달받아 첨부 이미지·Large Icon 변화를 관찰하는 Flow 생성 함수
+ * @param getCachedPicture 알림 ID를 전달받아 메모리 캐시된 이미지를 즉시 조회하는 함수
+ * @param loadAppIcon 패키지명을 전달받아 앱 아이콘 [Bitmap]을 비동기로 로드하는 함수
+ * @param getCachedAppIcon 패키지명을 전달받아 메모리 캐시된 앱 아이콘을 즉시 조회하는 함수
+ * @param deleteErrors DB 삭제 실패 시 해당 알림 ID와 일치하면 스와이프 상태를 원복하기 위한 실패 이벤트 Flow
+ * @param onClick 알림 카드를 탭했을 때 원본 알림 화면 또는 해당 앱을 실행하는 콜백
+ * @param onImageLongClick 알림 카드의 이미지를 길게 눌렀을 때 해당 [Bitmap]을 갤러리에 저장하는 콜백
+ * @param onDelete 오른쪽 스와이프가 임계값(75%)을 넘어 완료되었을 때 알림 삭제를 요청하는 콜백
+ * @param modifier 리스트 아이템 애니메이션(`animateItem`) 등 외부에서 전달받는 레이아웃 [Modifier]
  */
 @Composable
 private fun SwipeToDismissNotificationCard(
@@ -1257,6 +1362,15 @@ private fun SwipeToDismissNotificationCard(
  * 단일 알림의 앱 아이콘, 앱 이름, 수신 시각, 제목, 본문, 우측 Large Icon, 하단 첨부 이미지를 표시하는 카드.
  * 이미지 캐시([getCachedPicture])를 초기값으로 사용해 스크롤 재진입 시 깜빡임 없이 렌더링하며,
  * 이미지를 길게 누르면 [onImageLongClick]을 호출해 기기 갤러리에 바로 저장한다.
+ *
+ * @param notification 카드에 표시할 개별 알림 레코드([SavedNotification])
+ * @param dateFormat 알림 수신 시각(`postedAt`)을 날짜·시간 문자열로 포맷팅하는 공용 [DateFormat]
+ * @param observePicture 알림 ID를 전달받아 첨부 이미지와 Large Icon을 비동기로 구독하는 Flow 생성 함수
+ * @param getCachedPicture 알림 ID를 전달받아 메모리 캐시된 이미지를 초기값으로 즉시 조회하는 함수
+ * @param loadAppIcon 패키지명을 전달받아 앱 아이콘 [Bitmap]을 비동기로 로드하는 함수
+ * @param getCachedAppIcon 패키지명을 전달받아 메모리 캐시된 앱 아이콘을 즉시 조회하는 함수
+ * @param onClick 카드 또는 이미지를 짧게 탭했을 때 원본 알림 화면/앱을 여는 콜백
+ * @param onImageLongClick 우측 Large Icon 또는 하단 첨부 이미지를 길게 눌렀을 때 해당 [Bitmap]을 갤러리에 저장하는 콜백
  */
 @Composable
 private fun NotificationCard(

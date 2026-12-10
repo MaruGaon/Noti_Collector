@@ -45,6 +45,8 @@ class NotificationCollectorService : NotificationListenerService() {
 
     /**
      * 새로운 알림이 도착하거나 기존 알림이 업데이트될 때마다 시스템이 호출하는 콜백.
+     *
+     * @param sbn 안드로이드 시스템이 전달한 상태바 알림 객체([StatusBarNotification])
      */
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         capture(sbn)
@@ -57,6 +59,8 @@ class NotificationCollectorService : NotificationListenerService() {
      * 2. 텍스트 알림을 먼저 DB에 빠르게 저장해 목록에 즉시 반영하고 `contentIntent`를 캐싱한다.
      * 3. 이후 첨부 이미지/Large Icon을 추출·압축해 `notification_pictures` 테이블에 보충 저장한다.
      * 4. 텍스트 없이 이미지만 있는 알림(`imageOnlyCandidate`)은 이미지 추출 성공 시 함께 저장한다.
+     *
+     * @param sbn 수집·파싱할 대상 상태바 알림([StatusBarNotification])
      */
     private fun capture(sbn: StatusBarNotification) {
         val notification = sbn.notification ?: return

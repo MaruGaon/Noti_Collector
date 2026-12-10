@@ -70,8 +70,9 @@ internal fun oneUiSettingsCardColor(): Color =
  * 앞으로 보관 기간 자동 삭제, 키워드 차단, 앱 잠금 등 새 옵션을 [OneUiSettingsGroup]과
  * [OneUiSettingsItem]을 사용해 일관된 디자인으로 확장할 수 있다.
  *
- * @param onIntent 옵션 닫기 및 하위 설정 화면 이동 이벤트를 ViewModel로 전달하는 콜백
- * @param modifier 외부에서 전달받는 레이아웃 Modifier (주로 Scaffold의 `innerPadding`)
+ * @param retentionPeriod 현재 설정된 알림 보관 기간 ([NotificationRetentionPeriod], '알림 보관 기간' 항목의 부제로 표시)
+ * @param onIntent 옵션 닫기 및 하위 설정 화면(수집 앱 관리, 보관 기간 설정) 이동 이벤트를 ViewModel로 전달하는 콜백
+ * @param modifier 외부에서 전달받는 레이아웃 [Modifier] (주로 `Scaffold`의 `innerPadding`)
  */
 @Composable
 fun NotificationOptionsScreen(
@@ -147,6 +148,10 @@ fun NotificationOptionsScreen(
 /**
  * 삼성 One UI 스타일의 '알림 보관 기간' 선택 화면.
  * 제한 없음(기본), 30일, 60일, 1년, 3년 중 하나를 라디오 버튼으로 선택한다.
+ *
+ * @param selectedPeriod 현재 선택되어 있는 알림 보관 기간 ([NotificationRetentionPeriod], 라디오 버튼 선택 상태 표시에 사용)
+ * @param onIntent 보관 기간 선택([NotificationHistoryIntent.RetentionPeriodSelected]) 및 화면 닫기 이벤트를 ViewModel로 전달하는 콜백
+ * @param modifier 외부에서 전달받는 레이아웃 [Modifier] (주로 `Scaffold`의 `innerPadding`)
  */
 @Composable
 fun NotificationRetentionScreen(
@@ -243,6 +248,9 @@ private fun NotificationRetentionPeriod.labelRes(): Int = when (this) {
 /**
  * 삼성 One UI 설정 화면의 둥근 섹션 카드 컨테이너.
  * 여러 [OneUiSettingsItem]을 묶어 그룹화할 때 사용한다.
+ *
+ * @param modifier 카드 컨테이너에 추가로 적용할 레이아웃 [Modifier]
+ * @param content 둥근 카드 내부의 [Column]에 배치할 설정 항목([OneUiSettingsItem]) 및 구분선 Composable 슬롯
  */
 @Composable
 internal fun OneUiSettingsGroup(
@@ -262,6 +270,13 @@ internal fun OneUiSettingsGroup(
 
 /**
  * 삼성 One UI 설정 화면의 단일 메뉴 항목 (원형 아이콘 배지 + 제목/부제 + 우측 화살표).
+ *
+ * @param iconRes 좌측 원형 배지 안에 표시할 드로어블 아이콘 리소스 ID
+ * @param iconContainerColor 좌측 원형 아이콘 배지의 배경 색상
+ * @param iconTint 좌측 아이콘에 적용할 틴트(전경) 색상
+ * @param title 설정 항목의 기본 제목 문자열
+ * @param subtitle 제목 아래에 표시할 보조 설명 또는 현재 설정값 문자열 (`null`이나 공백이면 미표시)
+ * @param onClick 해당 설정 항목 행을 탭했을 때 실행할 콜백
  */
 @Composable
 internal fun OneUiSettingsItem(

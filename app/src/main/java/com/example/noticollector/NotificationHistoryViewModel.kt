@@ -432,12 +432,18 @@ class NotificationHistoryViewModel @Inject constructor(
         }
     }
 
-    /** 메모리 캐시에 이미 디코딩되어 있는 알림 이미지를 즉시 조회한다. (UI 초기값 용도) */
+    /**
+     * 메모리 캐시에 이미 디코딩되어 있는 알림 이미지를 즉시 조회한다. (UI 초기값 용도)
+     *
+     * @param notificationId 캐시된 이미지를 조회할 알림의 [SavedNotification.id]
+     */
     fun getCachedPicture(notificationId: Long): NotificationImagesUi? = imageCache[notificationId]
 
     /**
      * 특정 알림 ID의 첨부 이미지 및 Large Icon을 관찰하고 [Bitmap]으로 디코딩해 반환한다.
      * 이미 [imageCache]에 동일한 이미지가 있으면 재디코딩을 생략하고 캐시 객체를 재사용한다.
+     *
+     * @param notificationId 이미지를 관찰·디코딩할 알림의 [SavedNotification.id]
      */
     fun observePicture(notificationId: Long): Flow<NotificationImagesUi> =
         history.observePicture(notificationId)
@@ -474,12 +480,18 @@ class NotificationHistoryViewModel @Inject constructor(
      */
     private val pendingIconLoads = ConcurrentHashMap<String, Deferred<Bitmap?>>()
 
-    /** 캐시된 앱 아이콘을 동기적으로 즉시 조회한다. */
+    /**
+     * 캐시된 앱 아이콘을 동기적으로 즉시 조회한다.
+     *
+     * @param packageName 캐시된 아이콘을 조회할 앱의 패키지명
+     */
     fun getCachedAppIcon(packageName: String): Bitmap? = iconCache[packageName]
 
     /**
      * 패키지명에 해당하는 앱 아이콘을 128×128 [Bitmap]으로 로드해 [iconCache]에 저장한다.
      * 이미 로딩 중이면 기존 작업을 공유해 중복 디코딩을 방지하고, 미설치 앱이면 `null`을 반환한다.
+     *
+     * @param packageName 아이콘을 로드할 앱의 패키지명
      */
     suspend fun loadAppIcon(packageName: String): Bitmap? {
         iconCache[packageName]?.let { return it }
@@ -497,7 +509,11 @@ class NotificationHistoryViewModel @Inject constructor(
         return deferred.await()
     }
 
-    /** 아직 캐시되지 않은 앱 아이콘들을 백그라운드에서 미리 로드한다. */
+    /**
+     * 아직 캐시되지 않은 앱 아이콘들을 백그라운드에서 미리 로드한다.
+     *
+     * @param packageNames 현재 목록에 표시될 앱들의 패키지명 리스트
+     */
     private fun prefetchIcons(packageNames: List<String>) {
         val toLoad = packageNames.distinct().filter { iconCache[it] == null }
         if (toLoad.isEmpty()) return
@@ -510,6 +526,8 @@ class NotificationHistoryViewModel @Inject constructor(
 
     /**
      * UI에서 발생한 [NotificationHistoryIntent]를 받아 상태 변경 또는 DB 작업을 수행하는 단일 진입점.
+     *
+     * @param intent UI에서 전달된 사용자 액션·화면 전환·삭제 등의 [NotificationHistoryIntent] 이벤트
      */
     fun dispatch(intent: NotificationHistoryIntent) {
         when (intent) {
@@ -635,6 +653,8 @@ class NotificationHistoryViewModel @Inject constructor(
     /**
      * 새 삭제 요청을 보류 상태로 등록한다.
      * 이미 대기 중인 이전 삭제 요청이 있으면 먼저 DB에 확정 반영해 유실을 방지한다.
+     *
+     * @param pending Snackbar '삭제 취소' 대기 상태로 등록할 보류 삭제 요청([PendingDelete])
      */
     private fun scheduleDelete(pending: PendingDelete) {
         val previous = _pendingDelete.getAndUpdate { pending }
@@ -643,7 +663,11 @@ class NotificationHistoryViewModel @Inject constructor(
         }
     }
 
-    /** 보류 중이던 삭제 요청을 실제 DB, 인텐트 캐시, 이미지 캐시에 반영한다. */
+    /**
+     * 보류 중이던 삭제 요청을 실제 DB, 인텐트 캐시, 이미지 캐시에 반영한다.
+     *
+     * @param pending DB에 최종 삭제를 실행할 대상 보류 삭제 요청([PendingDelete])
+     */
     private fun commitDelete(pending: PendingDelete) {
         _committingDeletes.update { it + pending }
         deleteCommitScope.launch {
@@ -694,6 +718,11 @@ class NotificationHistoryViewModel @Inject constructor(
     }
 }
 
+/**
+ * 이 알림이 현재 보류·커밋 진행 중인 삭제 요청([deletes])에 의해 UI에서 숨겨져야 하는지 판별한다.
+ *
+ * @param deletes 현재 화면에서 제외해야 할 보류·커밋 진행 중 [PendingDelete] 집합
+ */
 private fun SavedNotification.isHiddenBy(deletes: Set<PendingDelete>): Boolean =
     deletes.any { delete ->
         when (delete) {
@@ -703,6 +732,11 @@ private fun SavedNotification.isHiddenBy(deletes: Set<PendingDelete>): Boolean =
         }
     }
 
+/**
+ * 이 앱이 현재 보류·커밋 진행 중인 삭제 요청([deletes])에 의해 '앱별' 개요 목록에서 숨겨져야 하는지 판별한다.
+ *
+ * @param deletes 현재 화면에서 제외해야 할 보류·커밋 진행 중 [PendingDelete] 집합
+ */
 private fun NotificationApp.isHiddenBy(deletes: Set<PendingDelete>): Boolean =
     deletes.any { delete ->
         when (delete) {
@@ -712,6 +746,11 @@ private fun NotificationApp.isHiddenBy(deletes: Set<PendingDelete>): Boolean =
         }
     }
 
+/**
+ * 현재 조회 조건([HistoryQuery])의 전체 결과가 보류·커밋 삭제 요청([deletes])으로 비워졌는지 판별한다.
+ *
+ * @param deletes 현재 적용 중인 보류·커밋 진행 중 [PendingDelete] 집합
+ */
 private fun HistoryQuery.isClearedBy(deletes: Set<PendingDelete>): Boolean =
     deletes.any { delete ->
         when (delete) {

@@ -61,6 +61,9 @@ internal data class NotificationImages(
 /**
  * [Notification]에서 첨부 이미지와 Large Icon을 모두 추출·압축한다.
  * 둘 다 없으면 `null`을 반환한다.
+ *
+ * @param context `Icon` 및 `ContentResolver` 리소스 로딩에 사용할 [Context]
+ * @param notification 이미지를 추출할 원본 안드로이드 [Notification] 객체
  */
 internal fun readNotificationImages(context: Context, notification: Notification): NotificationImages? {
     val picture = readNotificationPicture(context, notification)
@@ -72,6 +75,9 @@ internal fun readNotificationImages(context: Context, notification: Notification
 /**
  * 알림의 BigPicture(`EXTRA_PICTURE`, `EXTRA_PICTURE_ICON`) 또는
  * `MessagingStyle` 마지막 메시지의 이미지 URI를 읽어 WebP 바이트 배열로 인코딩한다.
+ *
+ * @param context `Icon` 드로어블 및 메시지 이미지 URI 로딩에 사용할 [Context]
+ * @param notification 본문 첨부 이미지를 추출할 원본 [Notification] 객체
  */
 internal fun readNotificationPicture(context: Context, notification: Notification): ByteArray? {
     val extras = notification.extras
@@ -90,6 +96,9 @@ internal fun readNotificationPicture(context: Context, notification: Notificatio
 /**
  * 알림의 Large Icon(`getLargeIcon()`, `EXTRA_LARGE_ICON_BIG`, `EXTRA_LARGE_ICON`)을
  * 우선순위대로 조회해 WebP 바이트 배열로 인코딩한다.
+ *
+ * @param context `Icon` 드로어블 로딩에 사용할 [Context]
+ * @param notification 우측 썸네일(Large Icon)을 추출할 원본 [Notification] 객체
  */
 internal fun readNotificationLargeIcon(context: Context, notification: Notification): ByteArray? {
     val extras = notification.extras
@@ -109,6 +118,9 @@ internal fun readNotificationLargeIcon(context: Context, notification: Notificat
 /**
  * [Bitmap]을 [maxEdge] 이내로 비율 유지 축소한 뒤 품질 85의 WebP 바이트 배열로 압축한다.
  * HARDWARE 비트맵은 압축이 불가능하므로 소프트웨어 `ARGB_8888` 사본으로 변환해 처리한다.
+ *
+ * @param bitmap WebP로 축소·압축할 원본 [Bitmap]
+ * @param maxEdge 압축 결과 이미지의 가로·세로 중 긴 변의 최대 허용 길이(px)
  */
 private fun encodeBitmap(bitmap: Bitmap, maxEdge: Int): ByteArray? {
     if (bitmap.width <= 0 || bitmap.height <= 0) return null
@@ -140,6 +152,9 @@ private fun encodeBitmap(bitmap: Bitmap, maxEdge: Int): ByteArray? {
  * [Icon] 객체를 [Bitmap]으로 로드한다.
  * URI 기반 아이콘은 OOM 방지를 위해 [ContentResolver.readPicture]로 다운샘플링해 읽고,
  * 고유 크기가 없는 Drawable(`intrinsicWidth <= 0`)은 [maxEdge]를 기본 크기로 사용한다.
+ *
+ * @param context `ContentResolver` 조회 및 `loadDrawable` 호출에 사용할 [Context]
+ * @param maxEdge 디코딩·렌더링 시 제한할 긴 변의 최대 크기(px)
  */
 private fun Icon.readPicture(context: Context, maxEdge: Int): Bitmap? {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
@@ -158,6 +173,9 @@ private fun Icon.readPicture(context: Context, maxEdge: Int): Bitmap? {
 /**
  * `content://` URI 이미지를 2단계 디코딩(`inJustDecodeBounds` -> `inSampleSize`)으로
  * 메모리를 절약하며 [Bitmap]으로 읽어온다. 접근 권한 거부나 I/O 오류 시 `null`을 반환한다.
+ *
+ * @param uri 이미지를 읽어올 `content://` 스킴의 [Uri]
+ * @param maxEdge 다운샘플링 배율(`inSampleSize`) 계산에 사용할 목표 최대 변 길이(px)
  */
 private fun ContentResolver.readPicture(uri: Uri, maxEdge: Int): Bitmap? {
     if (uri.scheme != ContentResolver.SCHEME_CONTENT) return null
@@ -183,6 +201,10 @@ private fun ContentResolver.readPicture(uri: Uri, maxEdge: Int): Bitmap? {
 /**
  * 원본 가로·세로 크기를 종횡비를 유지한 채 긴 변이 [maxEdge]를 넘지 않도록 계산한다.
  * 최소 크기는 1×1px을 보장한다.
+ *
+ * @param width 원본 이미지의 가로 길이(px)
+ * @param height 원본 이미지의 세로 길이(px)
+ * @param maxEdge 축소 결과의 긴 변 최대 허용 길이(px)
  */
 private fun pictureDimensions(width: Int, height: Int, maxEdge: Int): Pair<Int, Int> {
     val longestEdge = maxOf(width, height)
@@ -195,6 +217,8 @@ private fun pictureDimensions(width: Int, height: Int, maxEdge: Int): Pair<Int, 
  * 디코딩된 알림 이미지 [Bitmap]을 기기 갤러리(`Pictures/NotiCollector`)에 PNG 파일로 저장한다.
  * Android 10(API 29) 이상에서는 별도 저장소 권한 없이 `MediaStore`의 `IS_PENDING` 흐름으로 안전하게 저장한다.
  *
+ * @param context `MediaStore`에 파일을 등록할 `ContentResolver` 조회용 [Context]
+ * @param bitmap 갤러리에 PNG 형식으로 저장할 알림 이미지 [Bitmap]
  * @return 저장에 성공하면 `true`, 권한·I/O 오류 등으로 실패하면 `false`
  */
 internal fun saveBitmapToGallery(context: Context, bitmap: Bitmap): Boolean {

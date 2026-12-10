@@ -137,13 +137,22 @@ data class SavedNotificationPicture(
  */
 @Dao
 abstract class NotificationHistory {
-    /** 알림을 삽입한다. 유니크 인덱스 충돌 시 무시하고 `-1L`을 반환한다. */
+    /**
+     * 알림을 삽입한다. 유니크 인덱스 충돌 시 무시하고 `-1L`을 반환한다.
+     *
+     * @param notification `notifications` 테이블에 저장할 알림 엔티티([SavedNotification])
+     */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     protected abstract suspend fun save(notification: SavedNotification): Long
 
     /**
      * 이미 텍스트로 저장되었으나 이미지가 아직 없는 동일 알림의 ID를 찾는다.
      * 텍스트 알림이 먼저 도착한 뒤 이미지가 추가되어 재전송되는 경우 이미지를 보충하기 위해 사용한다.
+     *
+     * @param key 시스템이 부여한 `StatusBarNotification.key`
+     * @param postedAt 알림 수신 시각(Epoch ms)
+     * @param title 알림 제목
+     * @param body 알림 본문
      */
     @Query(
         """
@@ -162,6 +171,12 @@ abstract class NotificationHistory {
     /**
      * 같은 앱에서 [minPostedAt]~[maxPostedAt] 범위 내에 동일한 제목·본문으로 저장된
      * 가장 최근 알림 ID를 조회한다. (`notifications_by_app_and_time` 인덱스 활용)
+     *
+     * @param packageName 중복을 검사할 앱의 패키지명
+     * @param minPostedAt 중복 허용 시간 윈도우의 시작 시각(Epoch ms)
+     * @param maxPostedAt 중복 허용 시간 윈도우의 종료 시각(Epoch ms)
+     * @param title 비교할 알림 제목
+     * @param body 비교할 알림 본문
      */
     @Query(
         """
@@ -182,13 +197,21 @@ abstract class NotificationHistory {
         body: String,
     ): Long?
 
-    /** 지정한 알림 ID에 이미 저장된 이미지가 있는지 확인한다. */
+    /**
+     * 지정한 알림 ID에 이미 저장된 이미지가 있는지 확인한다.
+     *
+     * @param notificationId 이미지 존재 여부를 확인할 [SavedNotification.id]
+     */
     @Query("SELECT EXISTS(SELECT 1 FROM notification_pictures WHERE notification_id = :notificationId)")
     protected abstract suspend fun hasPicture(notificationId: Long): Boolean
 
     /**
      * 지정한 알림의 이미지를 저장한다.
      * 해당 앱의 수집 규칙이 여전히 활성화되어 있고 `enabled_since` 조건을 만족할 때만 삽입한다.
+     *
+     * @param notificationId 이미지를 연결할 부모 알림의 [SavedNotification.id]
+     * @param picture 본문 하단 첨부 이미지의 WebP 바이트 배열 (없으면 `null`)
+     * @param largeIcon 우측 썸네일(Large Icon)의 WebP 바이트 배열 (없으면 `null`)
      */
     @Query(
         """
@@ -206,19 +229,35 @@ abstract class NotificationHistory {
         largeIcon: ByteArray? = null,
     )
 
-    /** 특정 알림 ID의 첨부 이미지 및 Large Icon 변화를 실시간 Flow로 관찰한다. */
+    /**
+     * 특정 알림 ID의 첨부 이미지 및 Large Icon 변화를 실시간 Flow로 관찰한다.
+     *
+     * @param notificationId 이미지를 조회·구독할 알림의 [SavedNotification.id]
+     */
     @Query("SELECT * FROM notification_pictures WHERE notification_id = :notificationId")
     abstract fun observePicture(notificationId: Long): Flow<SavedNotificationPicture?>
 
-    /** 처음 알림이 수신된 앱을 기본 활성화 상태로 등록한다. 이미 존재하면 무시한다. */
+    /**
+     * 처음 알림이 수신된 앱을 기본 활성화 상태로 등록한다. 이미 존재하면 무시한다.
+     *
+     * @param rule 초기 등록할 앱의 수집 규칙([NotificationCollectionRule])
+     */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     protected abstract suspend fun registerApp(rule: NotificationCollectionRule)
 
-    /** 특정 패키지명의 현재 수집 규칙을 조회한다. */
+    /**
+     * 특정 패키지명의 현재 수집 규칙을 조회한다.
+     *
+     * @param packageName 수집 규칙을 조회할 앱 패키지명
+     */
     @Query("SELECT * FROM notification_apps WHERE package_name = :packageName")
     protected abstract suspend fun collectionRule(packageName: String): NotificationCollectionRule?
 
-    /** 앱별 수집 규칙을 삽입하거나 기존 규칙을 갱신한다. */
+    /**
+     * 앱별 수집 규칙을 삽입하거나 기존 규칙을 갱신한다.
+     *
+     * @param rule 저장 또는 갱신할 앱별 수집 규칙([NotificationCollectionRule])
+     */
     @Upsert
     protected abstract suspend fun saveRule(rule: NotificationCollectionRule)
 
@@ -229,6 +268,9 @@ abstract class NotificationHistory {
     /**
      * 특정 앱의 알림 수집 ON/OFF 설정을 변경한다.
      * 기존 상태와 동일하면 불필요한 쓰기를 건너뛰고, 새로 켤 때는 현재 시각을 `enabledSince`로 기록한다.
+     *
+     * @param app 수집 설정을 변경할 대상 앱 정보([NotificationApp])
+     * @param enabled 알림 수집 허용 여부 (`true`: 수집 켜기, `false`: 수집 끄기)
      */
     @Transaction
     open suspend fun setCollectionEnabled(app: NotificationApp, enabled: Boolean) {
@@ -251,6 +293,11 @@ abstract class NotificationHistory {
      * 3. 텍스트와 이미지가 모두 비어 있는 빈 알림은 저장하지 않는다.
      * 4. 중복 알림이면 이미지가 아직 없는 기존 레코드 ID를 찾아 반환한다.
      *
+     * @param app 알림을 발생시킨 앱의 패키지명과 이름([NotificationApp])
+     * @param postedAt 알림이 게시된 시각(Epoch ms, `enabledSince` 비교에 사용)
+     * @param picture 함께 저장할 첨부 이미지 WebP 바이트 배열 (텍스트 선저장 시 `null`)
+     * @param largeIcon 함께 저장할 우측 썸네일 WebP 바이트 배열 (없으면 `null`)
+     * @param notification 수집이 허용된 경우에만 호출되어 실제 [SavedNotification]을 생성하는 지연 람다
      * @return 저장되었거나 이미지 보충 대상인 알림 ID, 저장 대상이 아니면 `null`
      */
     @Transaction
@@ -318,6 +365,11 @@ abstract class NotificationHistory {
     /**
      * 지정한 날짜 범위([startMillis]..[endMillis])에 속하는 알림 중 가장 마지막(최신) 1건을 조회한다.
      * 캘린더에서 특정 날짜를 선택해 해당 위치로 이동할 때 사용한다.
+     *
+     * @param packageName 특정 앱으로 필터링할 패키지명 (`null`이면 전체 앱)
+     * @param query 제목 또는 본문 검색어 (빈 문자열이면 전체)
+     * @param startMillis 조회할 날짜 범위의 시작 시각(Epoch ms, 포함)
+     * @param endMillis 조회할 날짜 범위의 종료 시각(Epoch ms, 포함)
      */
     @Query(
         """
@@ -340,6 +392,11 @@ abstract class NotificationHistory {
     /**
      * 현재 필터 조건에서 특정 알림([postedAt], [id])보다 목록 앞쪽에 위치한 알림 개수를 계산한다.
      * 선택한 날짜의 알림이 현재 페이징 한도 밖에 있을 때 필요한 로드 건수를 산정하기 위해 사용한다.
+     *
+     * @param packageName 특정 앱으로 필터링할 패키지명 (`null`이면 전체 앱)
+     * @param query 제목 또는 본문 검색어 (빈 문자열이면 전체)
+     * @param postedAt 기준이 되는 대상 알림의 수신 시각(Epoch ms)
+     * @param id 동일 시각 알림 간 정렬 순서를 구분하기 위한 대상 알림 ID
      */
     @Query(
         """
@@ -380,15 +437,27 @@ abstract class NotificationHistory {
     @Query("DELETE FROM notifications")
     abstract suspend fun deleteAllNotifications()
 
-    /** 특정 ID의 알림 1건을 삭제한다. */
+    /**
+     * 특정 ID의 알림 1건을 삭제한다.
+     *
+     * @param id 삭제할 알림의 기본 키([SavedNotification.id])
+     */
     @Query("DELETE FROM notifications WHERE id = :id")
     abstract suspend fun deleteNotification(id: Long)
 
-    /** 특정 앱(패키지명)의 모든 알림 기록을 삭제한다. */
+    /**
+     * 특정 앱(패키지명)의 모든 알림 기록을 삭제한다.
+     *
+     * @param packageName 알림 기록을 일괄 삭제할 앱의 패키지명
+     */
     @Query("DELETE FROM notifications WHERE package_name = :packageName")
     abstract suspend fun deleteNotificationsByPackage(packageName: String)
 
-    /** 지정한 기준 시각([cutoffMillis])보다 오래된 알림 기록을 일괄 삭제한다. (이미지도 CASCADE 삭제) */
+    /**
+     * 지정한 기준 시각([cutoffMillis])보다 오래된 알림 기록을 일괄 삭제한다. (이미지도 CASCADE 삭제)
+     *
+     * @param cutoffMillis 삭제 기준이 되는 경계 시각(Epoch ms, 이 시각 미만인 알림을 모두 삭제)
+     */
     @Query("DELETE FROM notifications WHERE posted_at < :cutoffMillis")
     abstract suspend fun deleteNotificationsOlderThan(cutoffMillis: Long)
 }

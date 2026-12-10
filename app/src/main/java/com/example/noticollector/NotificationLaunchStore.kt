@@ -34,22 +34,40 @@ class NotificationLaunchStore @Inject constructor() {
         }
     )
 
-    /** 알림 ID에 해당하는 [packageName]과 [contentIntent]를 캐시에 등록한다. null이면 저장하지 않는다. */
+    /**
+     * 알림 ID에 해당하는 [packageName]과 [contentIntent]를 캐시에 등록한다. null이면 저장하지 않는다.
+     *
+     * @param notificationId 캐시 키로 사용할 저장된 알림의 [SavedNotification.id]
+     * @param packageName 앱별 일괄 삭제 시 필터링에 사용할 앱 패키지명
+     * @param contentIntent 알림 탭 시 원본 화면으로 이동할 [PendingIntent] (`null`이면 무시)
+     */
     fun put(notificationId: Long, packageName: String, contentIntent: PendingIntent?) {
         if (contentIntent != null) {
             intents[notificationId] = LaunchEntry(packageName, contentIntent)
         }
     }
 
-    /** 알림 ID에 매핑된 [PendingIntent]를 조회한다. 만료되었거나 없으면 null을 반환한다. */
+    /**
+     * 알림 ID에 매핑된 [PendingIntent]를 조회한다. 만료되었거나 없으면 null을 반환한다.
+     *
+     * @param notificationId 조회할 알림의 [SavedNotification.id]
+     */
     fun get(notificationId: Long): PendingIntent? = intents[notificationId]?.contentIntent
 
-    /** 알림이 삭제되거나 PendingIntent가 취소/실패했을 때 캐시에서 제거한다. */
+    /**
+     * 알림이 삭제되거나 PendingIntent가 취소/실패했을 때 캐시에서 제거한다.
+     *
+     * @param notificationId 캐시에서 제거할 알림의 [SavedNotification.id]
+     */
     fun remove(notificationId: Long) {
         intents.remove(notificationId)
     }
 
-    /** 특정 앱의 알림을 일괄 삭제할 때 해당 패키지의 모든 [PendingIntent]를 캐시에서 제거한다. */
+    /**
+     * 특정 앱의 알림을 일괄 삭제할 때 해당 패키지의 모든 [PendingIntent]를 캐시에서 제거한다.
+     *
+     * @param packageName 캐시 항목을 일괄 제거할 앱의 패키지명
+     */
     fun removeByPackage(packageName: String) {
         synchronized(intents) {
             intents.values.removeAll { it.packageName == packageName }

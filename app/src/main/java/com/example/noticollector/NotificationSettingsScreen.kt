@@ -52,11 +52,11 @@ import androidx.compose.ui.unit.dp
  * - 앱 목록을 One UI 스타일의 둥근 카드 형태로 렌더링하며, 각 행 전체에 [toggleable]을 적용한다.
  * - [imePadding]과 [rememberSaveable]을 적용해 키보드 표시 및 화면 회전 시에도 쾌적하게 동작한다.
  *
- * @param state 앱 목록과 저장 실패 여부를 담은 설정 화면 UI 상태
- * @param onIntent 설정 닫기·스위치 변경 이벤트를 ViewModel로 전달하는 콜백
- * @param loadAppIcon 앱 아이콘 비동기 로더
- * @param modifier 외부에서 전달받는 레이아웃 Modifier (주로 Scaffold의 `innerPadding`)
- * @param getCachedAppIcon 메모리 캐시된 앱 아이콘 즉시 조회 함수
+ * @param state 설치된 앱·수집 규칙 목록과 저장 실패 여부를 담은 [NotificationSettingsState]
+ * @param onIntent 설정 화면 닫기 및 앱별 수집 스위치 토글 이벤트를 ViewModel로 전달하는 콜백
+ * @param loadAppIcon 패키지명을 전달받아 앱 아이콘 [Bitmap]을 비동기로 로드하는 함수
+ * @param modifier 외부에서 전달받는 레이아웃 [Modifier] (주로 `Scaffold`의 `innerPadding`)
+ * @param getCachedAppIcon 패키지명을 전달받아 메모리 캐시된 앱 아이콘을 즉시 조회하는 함수 (초기값 용도)
  */
 @Composable
 fun NotificationSettingsScreen(

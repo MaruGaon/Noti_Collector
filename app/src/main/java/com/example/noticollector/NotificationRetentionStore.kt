@@ -33,6 +33,8 @@ enum class NotificationRetentionPeriod(val days: Int?) {
     /**
      * [nowMillis] 기준으로 삭제 대상이 되는 경계 시각(Epoch ms)을 반환한다.
      * [UNLIMITED]이면 `null`을 반환한다.
+     *
+     * @param nowMillis 만료 기준 시각 계산의 기준이 되는 현재 시각(Epoch ms, 기본값 현재 시스템 시각)
      */
     fun cutoffMillis(nowMillis: Long = System.currentTimeMillis()): Long? =
         days?.let { nowMillis - TimeUnit.DAYS.toMillis(it.toLong()) }
@@ -56,7 +58,11 @@ class NotificationRetentionStore @Inject constructor(
     /** 현재 저장된 보관 기간 값을 즉시 반환한다. */
     fun current(): NotificationRetentionPeriod = _period.value
 
-    /** 새 보관 기간을 저장하고 구독 중인 UI에 즉시 반영한다. */
+    /**
+     * 새 보관 기간을 저장하고 구독 중인 UI에 즉시 반영한다.
+     *
+     * @param period `SharedPreferences`에 저장하고 적용할 새 알림 보관 기간([NotificationRetentionPeriod])
+     */
     fun set(period: NotificationRetentionPeriod) {
         if (_period.value == period) return
         prefs.edit { putString(KEY_RETENTION_PERIOD, period.name) }
