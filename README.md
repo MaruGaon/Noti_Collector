@@ -73,9 +73,16 @@
     ├── app_flow_diagram.svg                 # 앱 진행 및 데이터 흐름 다이어그램
     ├── code_guide.md                        # 기능별 코드 가이드 레퍼런스
     ├── db_schema.jpg                        # Room DB ERD 스키마 이미지
+    ├── screen_flow_diagram.svg              # 화면 전환 플로우 다이어그램
     ├── test_cases.md                        # 상세 테스트 케이스 명세서 (Markdown)
     └── test_cases.xlsx                      # 상세 테스트 케이스 명세서 (Excel)
 ```
+
+---
+
+## 화면 전환 플로우
+
+![화면 전환 플로우](docs/screen_flow_diagram.svg)
 
 ---
 

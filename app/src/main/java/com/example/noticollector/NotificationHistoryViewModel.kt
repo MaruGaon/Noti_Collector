@@ -622,7 +622,8 @@ class NotificationHistoryViewModel @Inject constructor(
                         startMillis = intent.startMillis,
                         endMillis = intent.endMillis,
                     )
-                    if (target == null) {
+                    val currentHidden = _committingDeletes.value + listOfNotNull(_pendingDelete.value)
+                    if (target == null || target.isHiddenBy(currentHidden)) {
                         _dateNotFound.tryEmit(Unit)
                         return@launch
                     }

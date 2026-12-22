@@ -132,19 +132,29 @@ private fun encodeBitmap(bitmap: Bitmap, maxEdge: Int): ByteArray? {
     } else {
         bitmap
     }
-    val scaled = if (width == softwareBitmap.width && height == softwareBitmap.height) {
-        softwareBitmap
-    } else {
-        softwareBitmap.scale(width, height)
-    }
-    @Suppress("DEPRECATION")
-    val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        Bitmap.CompressFormat.WEBP_LOSSY
-    } else {
-        Bitmap.CompressFormat.WEBP
-    }
-    return ByteArrayOutputStream().use { output ->
-        if (scaled.compress(format, 85, output)) output.toByteArray() else null
+    var scaled: Bitmap? = null
+    try {
+        scaled = if (width == softwareBitmap.width && height == softwareBitmap.height) {
+            softwareBitmap
+        } else {
+            softwareBitmap.scale(width, height)
+        }
+        @Suppress("DEPRECATION")
+        val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Bitmap.CompressFormat.WEBP_LOSSY
+        } else {
+            Bitmap.CompressFormat.WEBP
+        }
+        return ByteArrayOutputStream().use { output ->
+            if (scaled.compress(format, 85, output)) output.toByteArray() else null
+        }
+    } finally {
+        if (scaled != null && scaled !== softwareBitmap) {
+            scaled.recycle()
+        }
+        if (softwareBitmap !== bitmap) {
+            softwareBitmap.recycle()
+        }
     }
 }
 

@@ -106,20 +106,25 @@ class NotificationCollectorService : NotificationListenerService() {
                 if (notificationId != null) {
                     launchStore.put(notificationId, sbn.packageName, sbn.notification.contentIntent)
                 }
-                if (notificationId == null && imageOnlyCandidate == null) return@launch
-                val images = readNotificationImages(context, sbn.notification) ?: return@launch
-                if (notificationId != null) {
-                    history.savePicture(notificationId, images.picture, images.largeIcon)
-                } else {
-                    val record = imageOnlyCandidate ?: return@launch
-                    val savedId = history.capture(
-                        app = app,
-                        postedAt = sbn.postTime,
-                        picture = images.picture,
-                        largeIcon = images.largeIcon,
-                    ) { record }
-                    if (savedId != null) {
-                        launchStore.put(savedId, sbn.packageName, sbn.notification.contentIntent)
+                if (notificationId != null || imageOnlyCandidate != null) {
+                    val images = readNotificationImages(context, sbn.notification)
+                    if (images != null) {
+                        if (notificationId != null) {
+                            history.savePicture(notificationId, images.picture, images.largeIcon)
+                        } else {
+                            val record = imageOnlyCandidate
+                            if (record != null) {
+                                val savedId = history.capture(
+                                    app = app,
+                                    postedAt = sbn.postTime,
+                                    picture = images.picture,
+                                    largeIcon = images.largeIcon,
+                                ) { record }
+                                if (savedId != null) {
+                                    launchStore.put(savedId, sbn.packageName, sbn.notification.contentIntent)
+                                }
+                            }
+                        }
                     }
                 }
                 pruneExpiredNotificationsIfNeeded()
@@ -143,8 +148,8 @@ class NotificationCollectorService : NotificationListenerService() {
         val now = System.currentTimeMillis()
         if (now - lastPrunedAt < PRUNE_INTERVAL_MS) return
         val cutoff = retentionStore.current().cutoffMillis(now) ?: return
-        lastPrunedAt = now
         history.deleteNotificationsOlderThan(cutoff)
+        lastPrunedAt = now
     }
 
     private companion object {

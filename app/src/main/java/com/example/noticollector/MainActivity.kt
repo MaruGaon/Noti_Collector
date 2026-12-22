@@ -728,6 +728,7 @@ private fun NotificationFilters(
                 }
                 TextButton(
                     onClick = onDeleteAllClick,
+                    enabled = !state.isLoading && (state.notifications.isNotEmpty() || state.searchText.isNotBlank()),
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
                 ) {
                     Text(stringResource(R.string.delete_all))
@@ -762,6 +763,7 @@ private fun NotificationFilters(
                 )
                 TextButton(
                     onClick = { onDeleteAppClick(app) },
+                    enabled = !state.isLoading && (state.notifications.isNotEmpty() || state.searchText.isNotBlank()),
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
                 ) {
                     Text(stringResource(R.string.delete_app_notifications))
